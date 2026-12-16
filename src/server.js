@@ -12,9 +12,13 @@ const DUMMY_HASH = hashPassword('dummy-untuk-menyamakan-waktu');
 
 export const app = express();
 app.disable('x-powered-by');
+// Di belakang reverse proxy (Caddy, Fly, Render, dll.) set TRUST_PROXY=1 agar req.ip dan cookie Secure benar.
+if (process.env.TRUST_PROXY) app.set('trust proxy', Number(process.env.TRUST_PROXY) || process.env.TRUST_PROXY);
+app.get('/healthz', (_req, res) => res.type('text').send('ok'));
 app.use(express.json({ limit: '10kb' }));
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
+  if (config.production) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('Content-Security-Policy',
     "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; media-src 'self' blob:");

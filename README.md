@@ -5,6 +5,8 @@ Aplikasi web absensi: QR Code + scan + geotag (radius maks. 200 m). Lihat [RENCA
 ## Menjalankan
 Butuh Node.js >= 22.13 (memakai `node:sqlite` bawaan).
 
+Untuk HP (HTTPS wajib): lihat [DEPLOY.md](DEPLOY.md).
+
 ```bash
 npm install
 ADMIN_PASSWORD='isi-password-kuat' npm run seed   # buat akun admin

@@ -1,0 +1,20 @@
+# Server sendiri (VPS) dengan HTTPS otomatis via Caddy. Butuh domain yang A-record-nya
+# mengarah ke IP server, dan port 80/443 terbuka.
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    environment:
+      QR_SECRET: ${QR_SECRET:?isi QR_SECRET di .env}
+      TRUST_PROXY: "1"
+    volumes: [data:/data]
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMAIN: ${DOMAIN:?isi DOMAIN di .env}
+    command: caddy reverse-proxy --from ${DOMAIN} --to app:3000
+    volumes: [caddy:/data]
+    depends_on: [app]
+volumes: { data: {}, caddy: {} }
