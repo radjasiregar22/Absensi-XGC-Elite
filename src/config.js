@@ -6,4 +6,6 @@ export const config = {
   sessionTtlSec: 12 * 3600,
   loginMaxFails: 5,
   loginWindowSec: 15 * 60,
+  selfSignupRoles: ['member', 'parent'], // coach/admin hanya dibuat admin
+  signupMaxPerHour: 5,                   // per IP
 };

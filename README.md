@@ -11,16 +11,19 @@ npm test
 ```
 
 ## Alur MVP
-1. Admin login, menambah pengguna (member/coach/parent), menautkan parent ke member (`POST /api/parent-links`).
-2. Coach/admin membuat sesi latihan (lokasi diambil dari GPS HP, radius 200 m) dan membuka QR-nya.
+1. **Sign up:** member dan parent mendaftar sendiri dari halaman login. Akun berstatus *menunggu* sampai admin menyetujui
+   (tidak bisa login sebelum itu). Coach dan admin hanya dibuat admin. Pendaftaran dibatasi 5 per IP per jam.
+2. Admin login, menyetujui/menolak pendaftar, menambah coach, dan menautkan parent ke member (form di halaman admin).
+3. Coach/admin membuat sesi latihan (lokasi diambil dari GPS HP, radius 200 m) dan membuka QR-nya.
    QR berganti tiap 30 detik (token HMAC per sesi).
-3. Member/coach scan QR. Server memeriksa: QR valid, dalam jadwal, akurasi GPS ≤ 100 m,
+4. Member/coach scan QR. Server memeriksa: QR valid, dalam jadwal, akurasi GPS ≤ 100 m,
    jarak ≤ radius, belum absen. Semua pemeriksaan dilakukan di server.
-4. Riwayat absen per orang; coach/admin melihat daftar hadir per sesi.
+5. Riwayat absen per orang; coach/admin melihat daftar hadir per sesi.
 
 ## Belum ada (disengaja atau sisa pekerjaan)
 - **Persentase kehadiran bulanan**: sengaja ditunda (alasan di RENCANA.md). Data mentah sudah tersimpan.
 - Reset password, ubah/hapus pengguna dan sesi.
+- Sign up belum punya verifikasi email atau CAPTCHA (mis. Cloudflare Turnstile); persetujuan admin adalah satu-satunya penjaga.
 - Pembatas login: 5 gagal per IP+username → blokir 15 menit (disimpan di D1).
 - Deteksi fake GPS: tidak mungkin dijamin dari web; QR berganti dan radius hanya mengurangi risiko.
 - Batas 100 m akurasi GPS adalah tebakan awal, perlu dituning di lapangan.
