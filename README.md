@@ -25,7 +25,7 @@ Produksi: set `NODE_ENV=production` dan `QR_SECRET` (acak, panjang), dan sajikan
 
 ## Belum ada (disengaja atau sisa pekerjaan)
 - **Persentase kehadiran bulanan**: sengaja ditunda (alasan di RENCANA.md). Data mentah sudah tersimpan.
-- Layar parent di UI (API `/api/children` sudah ada, tampilannya belum).
-- Pembatasan percobaan login, reset password, ubah/hapus pengguna dan sesi.
+- Reset password, ubah/hapus pengguna dan sesi.
+- Pembatas login (5 gagal per IP+username → blokir 15 menit) disimpan di memori: hilang saat restart. Di belakang reverse proxy, `req.ip` akan berisi IP proxy kecuali `trust proxy` diatur, sehingga blokir praktis per-username.
 - Deteksi fake GPS: tidak mungkin dijamin dari web; QR berganti dan radius hanya mengurangi risiko.
 - Batas 100 m akurasi GPS adalah tebakan awal, perlu dituning di lapangan.

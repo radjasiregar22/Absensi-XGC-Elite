@@ -25,6 +25,8 @@ async function init() {
   show('scanBox', ['member', 'coach'].includes(me.role));
   show('coachBox', staff); show('adminBox', me.role === 'admin');
   show('histBox', ['member', 'coach'].includes(me.role));
+  show('parentBox', me.role === 'parent');
+  if (me.role === 'parent') loadChildren();
   if (staff) loadTrainings();
   if (['member', 'coach'].includes(me.role)) loadHistory();
 }
@@ -32,6 +34,24 @@ async function init() {
 async function loadHistory() {
   const rows = await api('/attendance/me');
   fill('hist', rows.map((r) => li(`${r.title} — ${fmt(r.checked_at)} (${r.distance_m} m)`)));
+}
+
+async function loadChildren() {
+  const kids = await api('/children');
+  if (!kids.length) { fill('children', [li('Belum ada anak yang ditautkan. Hubungi admin.')]); return; }
+  fill('children', kids.map((k) => {
+    const item = li(k.name + ' ');
+    const b = Object.assign(document.createElement('button'), { textContent: 'Lihat absensi' });
+    b.style.width = 'auto';
+    b.onclick = async () => {
+      try {
+        const rows = await api(`/children/${k.id}/attendance`);
+        $('childTitle').hidden = false; $('childTitle').textContent = `Riwayat ${k.name}`;
+        fill('childHist', rows.length ? rows.map((r) => li(`${r.title} — ${fmt(r.checked_at)}`)) : [li('Belum ada absensi')]);
+      } catch (e) { say(e.message); }
+    };
+    item.append(b); return item;
+  }));
 }
 
 async function loadTrainings() {

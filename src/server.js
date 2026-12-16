@@ -6,6 +6,9 @@ import { checkPassword, startSession, endSession, loadUser, requireRole, hashPas
 import { makeToken } from './qrtoken.js';
 import { checkIn, CheckinError } from './checkin.js';
 import { validCoord } from './geo.js';
+import { isBlocked, recordFail, recordSuccess } from './ratelimit.js';
+
+const DUMMY_HASH = hashPassword('dummy-untuk-menyamakan-waktu');
 
 export const app = express();
 app.disable('x-powered-by');
@@ -25,9 +28,15 @@ const wrap = (fn) => (req, res, next) => { try { fn(req, res); } catch (e) { nex
 // --- Auth ---
 app.post('/api/login', wrap((req, res) => {
   const { username, password } = req.body ?? {};
-  const u = typeof username === 'string' && db.prepare('SELECT * FROM users WHERE username=?').get(username);
-  const ok = u && typeof password === 'string' ? checkPassword(password, u.password_hash) : false;
-  if (!ok) return res.status(401).json({ error: 'Username atau password salah' });
+  if (typeof username !== 'string' || typeof password !== 'string')
+    return res.status(400).json({ error: 'Username dan password wajib diisi' });
+  const key = `${req.ip}|${username.toLowerCase()}`;
+  if (isBlocked(key)) return res.status(429).json({ error: 'Terlalu banyak percobaan. Coba lagi 15 menit lagi.' });
+  const u = db.prepare('SELECT * FROM users WHERE username=?').get(username);
+  // Bila user tidak ada, tetap hitung hash agar waktu respons tidak membocorkan keberadaan user.
+  const ok = checkPassword(password, u ? u.password_hash : DUMMY_HASH) && !!u;
+  if (!ok) { recordFail(key); return res.status(401).json({ error: 'Username atau password salah' }); }
+  recordSuccess(key);
   startSession(res, u.id);
   res.json({ id: u.id, name: u.name, role: u.role });
 }));
