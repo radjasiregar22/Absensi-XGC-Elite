@@ -20,6 +20,18 @@ export async function checkIn({ db, secret, user, token, lat, lng, accuracy, now
   if (now < t.starts_at - config.checkinOpenBeforeMin * 60) throw new HttpError(400, 'Absen belum dibuka');
   if (now > t.ends_at) throw new HttpError(400, 'Sesi latihan sudah berakhir');
 
+  // Sesi yang menarget kelas: member harus terdaftar di salah satunya. Coach/admin tidak dibatasi.
+  if (user.role === 'member') {
+    const target = (await db.prepare(`SELECT g.id, g.name FROM training_groups tg JOIN class_groups g ON g.id=tg.group_id
+      WHERE tg.training_id=? ORDER BY g.sort`).bind(t.id).all()).results;
+    if (target.length) {
+      const ph = target.map(() => '?').join(',');
+      const mine = await db.prepare(`SELECT 1 x FROM user_groups WHERE user_id=? AND group_id IN (${ph})`)
+        .bind(user.id, ...target.map((g) => g.id)).first();
+      if (!mine) throw new HttpError(403, `Sesi ini untuk ${target.map((g) => g.name).join(', ')}. Anda belum terdaftar di kelas tersebut; hubungi admin.`);
+    }
+  }
+
   if (accuracy > config.maxAccuracyM)
     throw new HttpError(400, `Akurasi GPS terlalu rendah (${Math.round(accuracy)} m). Coba di tempat terbuka.`);
   const dist = distanceM(lat, lng, t.lat, t.lng);

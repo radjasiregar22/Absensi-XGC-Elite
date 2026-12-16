@@ -87,7 +87,7 @@ const signup = (body, ip = '10.0.0.1') => call('/api/signup', { body, ip });
 const adminCookie = async () => (await login('admin', '11.11.11.11')).cookie;
 
 test('signup: akun pending tidak bisa login sampai disetujui admin', async () => {
-  const r = await signup({ username: 'Siti', name: 'Siti', role: 'member', password: 'rahasia123' });
+  const r = await signup({ username: 'Siti', name: 'Siti', role: 'member', password: 'rahasia123', group_id: 7 });
   assert.equal(r.status, 201);
   const l = await call('/api/login', { body: { username: 'siti', password: 'rahasia123' }, ip: '12.0.0.1' });
   assert.equal(l.status, 403);
@@ -114,7 +114,7 @@ test('signup: role coach/admin dan data tidak valid ditolak', async () => {
 });
 
 test('signup: username duplikat (tanpa peduli huruf besar) ditolak', async () => {
-  assert.equal((await signup({ username: 'BUDI', name: 'X', role: 'member', password: 'rahasia123' }, '10.0.0.3')).status, 409);
+  assert.equal((await signup({ username: 'BUDI', name: 'X', role: 'member', password: 'rahasia123', group_id: 7 }, '10.0.0.3')).status, 409);
 });
 
 test('signup: dibatasi 5 per IP per jam', async () => {
@@ -252,7 +252,135 @@ test('CSV: header, BOM, dan injeksi rumus dinetralkan', async () => {
   const bytes = new Uint8Array(await res.arrayBuffer());
   assert.deepEqual([...bytes.slice(0, 3)], [0xef, 0xbb, 0xbf], 'harus berawalan BOM UTF-8 agar Excel membaca benar');
   const text = new TextDecoder().decode(bytes);
-  assert.ok(text.startsWith('Nama,Peran,Hadir,Total sesi,Persen'));
+  assert.ok(text.startsWith('Nama,Peran,Kelas,Hadir,Total sesi,Persen'));
   assert.ok(text.includes(`"'=HYPERLINK(""x"")"`), text);
-  assert.ok(text.includes('budi,member,2,3,66.7'), text);
+  assert.ok(text.includes('budi,member,,2,3,66.7'), text);
+});
+
+// ---- Kelompok kelas ----
+const G = { AKADEMI: 1, KU8: 2, KU13: 7, KU14: 8, KU1923: 13 };
+const adminCall = async (path, body, ip) => call(path, { body, cookie: (await adminLogin(ip)).cookie });
+
+test('kelas: daftar publik berisi 13 kelas berurutan', async () => {
+  const r = await call('/api/groups'); // tanpa login (dipakai form sign up)
+  assert.equal(r.status, 200);
+  assert.equal(r.data.length, 13);
+  assert.deepEqual(r.data.map((g) => g.name), ['Kelas Akademi', 'KU8', 'KU9', 'KU10', 'KU11', 'KU12', 'KU13', 'KU14', 'KU15', 'KU16', 'KU17', 'KU18', 'KU19-23']);
+});
+
+test('sign up: member wajib memilih kelas yang valid; parent tidak', async () => {
+  const base = { name: 'X', password: 'rahasia123' };
+  assert.equal((await signup({ ...base, username: 'tanpakelas', role: 'member' }, '40.0.0.1')).status, 400);
+  assert.equal((await signup({ ...base, username: 'kelasngawur', role: 'member', group_id: 99 }, '40.0.0.1')).status, 400);
+  assert.equal((await signup({ ...base, username: 'kelasteks', role: 'member', group_id: 'KU13' }, '40.0.0.1')).status, 400);
+  assert.equal((await signup({ ...base, username: 'daftar1', role: 'member', group_id: G.KU13 }, '40.0.0.2')).status, 201);
+  assert.equal((await signup({ ...base, username: 'ortu1', role: 'parent' }, '40.0.0.2')).status, 201);
+  const a = await adminLogin('40.0.0.3');
+  const users = (await call('/api/users', { cookie: a.cookie })).data;
+  const d = users.find((u) => u.username === 'daftar1');
+  assert.deepEqual([d.groups, d.group_ids, d.status], ['KU13', [G.KU13], 'pending']);
+  assert.equal(users.find((u) => u.username === 'ortu1').groups, null);
+  // ditolak -> akun dan keterkaitan kelasnya terhapus (cascade), kelas tidak ikut terhapus
+  assert.equal((await call(`/api/users/${d.id}/reject`, { cookie: a.cookie, body: {} })).status, 200);
+  assert.equal((await db.prepare('SELECT count(*) c FROM user_groups WHERE user_id=?').bind(d.id).first()).c, 0);
+  assert.equal((await call('/api/groups')).data.length, 13);
+});
+
+test('admin menetapkan kelas anggota; validasi dan hak akses', async () => {
+  await db.prepare("INSERT INTO users (id,username,name,role,password_hash) VALUES (60,'kiki','kiki','member',?),(61,'lala','lala','member',?),(62,'nono','nono','member',?),(63,'pelatih','pelatih','coach',?)")
+    .bind(pwHash, pwHash, pwHash, pwHash).run();
+  const a = await adminLogin('40.0.1.1');
+  const set = (id, group_ids) => call(`/api/users/${id}/groups`, { cookie: a.cookie, body: { group_ids } });
+  assert.equal((await set(60, [G.KU13])).status, 200);
+  assert.equal((await set(61, [G.KU14])).status, 200);
+  assert.equal((await set(63, [G.KU14])).status, 200);
+  assert.equal((await set(60, [99])).status, 400);
+  assert.equal((await set(60, 'KU13')).status, 400);
+  assert.equal((await set(60, [1.5])).status, 400);
+  assert.equal((await set(3, [G.KU13])).status, 404);      // parent tidak punya kelas
+  assert.equal((await set(9999, [G.KU13])).status, 404);
+  const m = await login('budi', '40.0.1.2');
+  assert.equal((await call('/api/users/60/groups', { cookie: m.cookie, body: { group_ids: [] } })).status, 403);
+  // ganti = menimpa, [] = mengosongkan
+  assert.equal((await set(62, [G.KU8, G.KU13])).status, 200);
+  assert.equal((await set(62, [G.KU8])).status, 200);
+  assert.deepEqual((await call('/api/users', { cookie: a.cookie })).data.find((u) => u.id === 62).group_ids, [G.KU8]);
+  assert.equal((await set(62, [])).status, 200);
+  assert.deepEqual((await call('/api/users', { cookie: a.cookie })).data.find((u) => u.id === 62).group_ids, []);
+  // admin membuat akun dengan kelas
+  assert.equal((await call('/api/users', { cookie: a.cookie, body: { username: 'baru8', name: 'B', role: 'member', password: 'rahasia123', group_ids: [G.KU8] } })).status, 201);
+  assert.equal((await call('/api/users', { cookie: a.cookie, body: { username: 'ortu8', name: 'O', role: 'parent', password: 'rahasia123', group_ids: [G.KU8] } })).status, 400);
+});
+
+test('sesi: kelas divalidasi, tersimpan, dan tampil berurutan', async () => {
+  const c = await login('coach', '40.0.2.1');
+  const now = Math.floor(Date.now() / 1000);
+  const mk = (extra) => call('/api/trainings', { cookie: c.cookie, body: { title: 'T', lat: -6.2, lng: 106.8, radius_m: 200, starts_at: now, ends_at: now + 3600, ...extra } });
+  const before = (await db.prepare('SELECT count(*) c FROM trainings').first()).c;
+  assert.equal((await mk({ group_ids: [99] })).status, 400);
+  assert.equal((await mk({ group_ids: 'x' })).status, 400);
+  assert.equal((await db.prepare('SELECT count(*) c FROM trainings').first()).c, before, 'sesi tidak boleh tersisa bila kelas tidak valid');
+  const r = await mk({ title: 'Gabungan', group_ids: [G.KU14, G.KU13, G.KU13] });
+  assert.equal(r.status, 201);
+  const t = (await call('/api/trainings', { cookie: c.cookie })).data.find((x) => x.id === r.data.id);
+  assert.equal(t.groups, 'KU13, KU14');
+  const none = await mk({ title: 'Semua kelas' });
+  assert.equal((await call('/api/trainings', { cookie: c.cookie })).data.find((x) => x.id === none.data.id).groups, null);
+});
+
+test('absen: member hanya boleh di sesi kelasnya; coach tidak dibatasi; sesi tanpa kelas terbuka', async () => {
+  const c = await login('coach', '40.0.3.1');
+  const now = Math.floor(Date.now() / 1000);
+  const t = await call('/api/trainings', { cookie: c.cookie, body: { title: 'KU13 saja', lat: -6.2, lng: 106.8, radius_m: 200, starts_at: now, ends_at: now + 3600, group_ids: [G.KU13] } });
+  const { makeToken } = await import('../src/qrtoken.js');
+  const token = await makeToken(env.QR_SECRET, t.data.id);
+  const body = { token, lat: -6.2, lng: 106.8, accuracy: 5 };
+  const who = async (u, ip) => (await call('/api/checkin', { cookie: (await login(u, ip)).cookie, body })).status;
+  assert.equal(await who('lala', '40.0.3.2'), 403);   // KU14
+  assert.equal(await who('nono', '40.0.3.3'), 403);   // belum punya kelas
+  const denied = await call('/api/checkin', { cookie: (await login('lala', '40.0.3.4')).cookie, body });
+  assert.match(denied.data.error, /KU13/);
+  assert.equal(await who('kiki', '40.0.3.5'), 200);   // KU13
+  assert.equal(await who('kiki', '40.0.3.6'), 409);   // sudah absen
+  assert.equal(await who('coach', '40.0.3.7'), 200);  // coach bebas
+  // sesi tanpa kelas: siapa pun boleh
+  const open = await call('/api/trainings', { cookie: c.cookie, body: { title: 'Umum', lat: -6.2, lng: 106.8, radius_m: 200, starts_at: now, ends_at: now + 3600 } });
+  const tok2 = await makeToken(env.QR_SECRET, open.data.id);
+  assert.equal((await call('/api/checkin', { cookie: (await login('nono', '40.0.3.8')).cookie, body: { ...body, token: tok2 } })).status, 200);
+});
+
+test('laporan: penyebut mengikuti kelas; kehadiran di sesi kelas lain tidak dihitung', async () => {
+  const mkT = async (id, gids) => {
+    await mkTraining(id, wib(2026, 3, id - 198, 10));      // 201->3 Mar, 202->4, 203->5, 204->6
+    for (const g of gids) await db.prepare('INSERT INTO training_groups VALUES (?,?)').bind(id, g).run();
+  };
+  await mkT(201, [G.KU13]); await mkT(202, [G.KU14]); await mkT(203, []); await mkT(204, [G.KU13, G.KU14]);
+  const at = wib(2026, 3, 3, 11);
+  for (const [t, u] of [[201, 60], [203, 60], [202, 61], [203, 61], [204, 61], [201, 61], [203, 62]]) await mkAttend(t, u, at);
+  const a = await adminLogin('40.0.4.1');
+  const rep = async (q) => (await call(`/api/reports/monthly?month=2026-03${q}`, { cookie: a.cookie })).data.rows;
+  const all = await rep('');
+  const f = (id) => { const r = all.find((x) => x.id === id); return [r.attended, r.total, r.percent, r.groups]; };
+  assert.deepEqual(f(60), [2, 3, 66.7, 'KU13']);       // 201, 203, 204
+  assert.deepEqual(f(61), [3, 3, 100, 'KU14']);        // 202, 203, 204; kehadiran di 201 (KU13) tidak dihitung
+  assert.deepEqual(f(62), [1, 1, 100, null]);          // tanpa kelas: hanya sesi umum (203)
+  assert.deepEqual(f(63), [0, 3, 0, 'KU14']);          // coach KU14: 202, 203, 204
+  const k13 = await rep(`&group=${G.KU13}`), k14 = await rep(`&group=${G.KU14}`);
+  assert.ok(k13.some((r) => r.id === 60) && k13.every((r) => r.groups.split(', ').includes('KU13')));
+  assert.ok(!k13.some((r) => [61, 62, 63].includes(r.id)));
+  assert.deepEqual(k14.map((r) => r.id).sort(), [61, 63]);
+  assert.deepEqual((await rep('&group=')).length, all.length);
+  for (const bad of ['99', 'abc', '1.5']) assert.equal((await call(`/api/reports/monthly?month=2026-03&group=${bad}`, { cookie: a.cookie })).status, 400);
+  // ringkasan pribadi memakai aturan yang sama
+  const k = await call('/api/summary/me?month=2026-03', { cookie: (await login('kiki', '40.0.4.2')).cookie });
+  assert.deepEqual([k.data.attended, k.data.total, k.data.percent], [2, 3, 66.7]);
+});
+
+test('laporan CSV memuat kolom Kelas', async () => {
+  const a = await adminLogin('40.0.5.1');
+  const res = await worker.fetch(new Request('https://x.test/api/reports/monthly?month=2026-03&format=csv',
+    { headers: { Cookie: a.cookie, 'CF-Connecting-IP': '40.0.5.1' } }), env);
+  const text = new TextDecoder().decode(new Uint8Array(await res.arrayBuffer()));
+  assert.ok(text.includes('kiki,member,KU13,2,3,66.7'), text);
+  assert.ok(text.includes('pelatih,coach,KU14,0,3,0'), text);
 });

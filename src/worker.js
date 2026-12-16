@@ -51,14 +51,38 @@ function monthParam(url) {
   if (!MONTH_RE.test(month)) throw new HttpError(400, 'Format bulan harus YYYY-MM');
   return month;
 }
-async function monthlyReport(db, month, userId = null) {
+// Validasi daftar id kelas terhadap tabel class_groups; mengembalikan id unik.
+async function validGroupIds(db, ids) {
+  if (ids === undefined || ids === null) return [];
+  if (!Array.isArray(ids) || ids.length > 20 || !ids.every(Number.isInteger)) throw new HttpError(400, 'Daftar kelas tidak valid');
+  const uniq = [...new Set(ids)];
+  if (!uniq.length) return [];
+  const found = (await db.prepare(`SELECT id FROM class_groups WHERE id IN (${uniq.map(() => '?').join(',')})`).bind(...uniq).all()).results;
+  if (found.length !== uniq.length) throw new HttpError(400, 'Kelas tidak dikenal');
+  return uniq;
+}
+const setUserGroups = (db, userId, ids) => db.batch([
+  db.prepare('DELETE FROM user_groups WHERE user_id=?').bind(userId),
+  ...ids.map((g) => db.prepare('INSERT INTO user_groups (user_id,group_id) VALUES (?,?)').bind(userId, g)),
+]);
+const GROUP_NAMES_OF_USER = `(SELECT group_concat(name, ', ') FROM (SELECT g.name FROM user_groups ug JOIN class_groups g ON g.id=ug.group_id WHERE ug.user_id=u.id ORDER BY g.sort))`;
+const GROUP_IDS_OF_USER = `(SELECT group_concat(ug.group_id) FROM user_groups ug WHERE ug.user_id=u.id)`;
+const idList = (s) => (s ? s.split(',').map(Number) : []);
+
+async function monthlyReport(db, month, userId = null, groupId = null) {
   const [from, to] = monthRange(month);
-  const counted = `t.starts_at >= ?1 AND t.starts_at < ?2 AND t.ends_at <= ?3 AND t.ends_at > u.active_since`;
-  const rows = (await db.prepare(`SELECT u.id, u.name, u.role,
+  // Sesi dihitung untuk seseorang bila: bulan ini, sudah selesai, berakhir setelah akun aktif, dan
+  // (sesi tidak menarget kelas mana pun ATAU kelasnya beririsan dengan kelas orang tsb).
+  const counted = `t.starts_at >= ?1 AND t.starts_at < ?2 AND t.ends_at <= ?3 AND t.ends_at > u.active_since
+    AND (NOT EXISTS (SELECT 1 FROM training_groups tg WHERE tg.training_id=t.id)
+         OR EXISTS (SELECT 1 FROM training_groups tg JOIN user_groups ug ON ug.group_id=tg.group_id
+                    WHERE tg.training_id=t.id AND ug.user_id=u.id))`;
+  const rows = (await db.prepare(`SELECT u.id, u.name, u.role, ${GROUP_NAMES_OF_USER} AS groups,
       (SELECT count(*) FROM trainings t WHERE ${counted}) AS total,
       (SELECT count(*) FROM attendance a JOIN trainings t ON t.id=a.training_id WHERE a.user_id=u.id AND ${counted}) AS attended
     FROM users u WHERE u.status='active' AND u.role IN ('member','coach') AND (?4 IS NULL OR u.id=?4)
-    ORDER BY u.role, u.name`).bind(from, to, nowSec(), userId).all()).results;
+      AND (?5 IS NULL OR EXISTS (SELECT 1 FROM user_groups ug WHERE ug.user_id=u.id AND ug.group_id=?5))
+    ORDER BY u.role, u.name`).bind(from, to, nowSec(), userId, groupId).all()).results;
   return rows.map((r) => ({ ...r, percent: r.total ? Math.round((r.attended * 1000) / r.total) / 10 : null }));
 }
 // Cegah injeksi rumus saat CSV dibuka di spreadsheet.
@@ -129,7 +153,7 @@ async function route(req, env, url, user) {
     return json({ ok: true }, 201);
   }
   if (m === 'POST' && p === '/api/signup') {
-    const { username, name, role, password } = body;
+    const { username, name, role, password, group_id } = body;
     const uname = typeof username === 'string' ? username.trim().toLowerCase() : '';
     if (!/^[a-z0-9._-]{3,30}$/.test(uname)) throw new HttpError(400, 'Username 3–30 karakter: huruf kecil, angka, titik, strip, garis bawah');
     if (typeof name !== 'string' || !name.trim() || name.trim().length > 60) throw new HttpError(400, 'Nama wajib diisi (maks. 60 karakter)');
@@ -137,21 +161,41 @@ async function route(req, env, url, user) {
     if (typeof password !== 'string' || password.length < 8 || password.length > 200) throw new HttpError(400, 'Password minimal 8 karakter');
     const key = `signup|${req.headers.get('CF-Connecting-IP') ?? 'unknown'}`;
     if (await limited(db, key, config.signupMaxPerHour, 3600)) throw new HttpError(429, 'Terlalu banyak pendaftaran dari jaringan ini. Coba lagi nanti.');
+    // Member wajib memilih kelas; parent tidak (kelas anak ditentukan admin).
+    const gids = role === 'member' ? await validGroupIds(db, [group_id]) : [];
+    if (role === 'member' && !gids.length) throw new HttpError(400, 'Pilih kelas');
     await hit(db, key, 3600);
+    let id;
     try {
-      await db.prepare("INSERT INTO users (username,name,role,password_hash,status) VALUES (?,?,?,?,'pending')")
-        .bind(uname, name.trim(), role, await hashPassword(password)).run();
+      id = (await db.prepare("INSERT INTO users (username,name,role,password_hash,status) VALUES (?,?,?,?,'pending')")
+        .bind(uname, name.trim(), role, await hashPassword(password)).run()).meta.last_row_id;
     } catch (e) {
       if (String(e.message).includes('UNIQUE')) throw new HttpError(409, 'Username sudah dipakai');
       throw e;
     }
+    if (gids.length) {
+      try { await setUserGroups(db, id, gids); }
+      catch (e) { await db.prepare('DELETE FROM users WHERE id=?').bind(id).run(); throw e; }
+    }
     return json({ pending: true }, 201);
   }
+  if (m === 'GET' && p === '/api/groups') // publik: dipakai form sign up sebelum login
+    return json((await db.prepare('SELECT id, name FROM class_groups ORDER BY sort').all()).results);
   if (m === 'GET' && p === '/api/users') {
     need(user, 'admin');
-    return json((await db.prepare("SELECT id, username, name, role, status FROM users WHERE role IN ('member','parent') ORDER BY status DESC, name LIMIT 500").all()).results);
+    const rows = (await db.prepare(`SELECT u.id, u.username, u.name, u.role, u.status, ${GROUP_NAMES_OF_USER} AS groups, ${GROUP_IDS_OF_USER} AS gids
+      FROM users u WHERE u.role IN ('member','parent','coach') ORDER BY u.status DESC, u.name LIMIT 500`).all()).results;
+    return json(rows.map(({ gids, ...r }) => ({ ...r, group_ids: idList(gids) })));
   }
   let a;
+  if (m === 'POST' && (a = p.match(/^\/api\/users\/(\d+)\/groups$/))) {
+    need(user, 'admin');
+    const id = Number(a[1]);
+    const target = await db.prepare('SELECT role FROM users WHERE id=?').bind(id).first();
+    if (!target || !['member', 'coach'].includes(target.role)) throw new HttpError(404, 'Member atau coach tidak ditemukan');
+    await setUserGroups(db, id, await validGroupIds(db, body.group_ids));
+    return json({ ok: true });
+  }
   if (m === 'POST' && (a = p.match(/^\/api\/users\/(\d+)\/(approve|reject)$/))) {
     need(user, 'admin');
     const id = Number(a[1]);
@@ -166,11 +210,14 @@ async function route(req, env, url, user) {
   if (m === 'POST' && p === '/api/users') {
     need(user, 'admin');
     const { username, name, role, password } = body;
+    const gids = await validGroupIds(db, body.group_ids);
+    if (gids.length && !['member', 'coach'].includes(role)) throw new HttpError(400, 'Kelas hanya untuk member atau coach');
     if (![username, name, password].every((s) => typeof s === 'string' && s.trim()) || !ROLES.includes(role) || password.length < 8)
       throw new HttpError(400, 'Data tidak valid (password min. 8 karakter)');
     try {
       const r = await db.prepare('INSERT INTO users (username,name,role,password_hash,active_since) VALUES (?,?,?,?,?)')
         .bind(username.trim(), name.trim(), role, await hashPassword(password), nowSec()).run();
+      if (gids.length) await setUserGroups(db, r.meta.last_row_id, gids);
       return json({ id: r.meta.last_row_id }, 201);
     } catch (e) {
       if (String(e.message).includes('UNIQUE')) throw new HttpError(409, 'Username sudah dipakai');
@@ -190,17 +237,27 @@ async function route(req, env, url, user) {
   if (m === 'POST' && p === '/api/trainings') {
     need(user, 'admin', 'coach');
     const { title, lat, lng, radius_m = config.maxRadiusM, starts_at, ends_at } = body;
+    const gids = await validGroupIds(db, body.group_ids);
     if (typeof title !== 'string' || !title.trim() || !validCoord(lat, lng) ||
         !Number.isInteger(radius_m) || radius_m < 1 || radius_m > config.maxRadiusM ||
         !Number.isInteger(starts_at) || !Number.isInteger(ends_at) || ends_at <= starts_at)
       throw new HttpError(400, `Data tidak valid (radius 1–${config.maxRadiusM} m, waktu epoch detik)`);
     const r = await db.prepare(`INSERT INTO trainings (title,lat,lng,radius_m,starts_at,ends_at,created_by)
       VALUES (?,?,?,?,?,?,?)`).bind(title.trim(), lat, lng, radius_m, starts_at, ends_at, user.id).run();
-    return json({ id: r.meta.last_row_id }, 201);
+    const id = r.meta.last_row_id;
+    if (gids.length) {
+      try {
+        await db.batch(gids.map((g) => db.prepare('INSERT INTO training_groups (training_id,group_id) VALUES (?,?)').bind(id, g)));
+      } catch (e) { await db.prepare('DELETE FROM trainings WHERE id=?').bind(id).run(); throw e; }
+    }
+    return json({ id }, 201);
   }
   if (m === 'GET' && p === '/api/trainings') {
     need(user, 'admin', 'coach', 'member');
-    return json((await db.prepare('SELECT * FROM trainings ORDER BY starts_at DESC LIMIT 100').all()).results);
+    const rows = (await db.prepare(`SELECT t.*,
+        (SELECT group_concat(name, ', ') FROM (SELECT g.name FROM training_groups tg JOIN class_groups g ON g.id=tg.group_id WHERE tg.training_id=t.id ORDER BY g.sort)) AS groups
+      FROM trainings t ORDER BY t.starts_at DESC LIMIT 100`).all()).results;
+    return json(rows);
   }
   let g;
   if (m === 'GET' && (g = p.match(/^\/api\/trainings\/(\d+)\/qr$/))) {
@@ -228,10 +285,17 @@ async function route(req, env, url, user) {
   if (m === 'GET' && p === '/api/reports/monthly') {
     need(user, 'admin', 'coach');
     const month = monthParam(url);
-    const rows = await monthlyReport(db, month);
+    const gq = url.searchParams.get('group');
+    let groupId = null;
+    if (gq !== null && gq !== '') {
+      groupId = Number(gq);
+      if (!Number.isInteger(groupId) || !(await db.prepare('SELECT 1 x FROM class_groups WHERE id=?').bind(groupId).first()))
+        throw new HttpError(400, 'Kelas tidak dikenal');
+    }
+    const rows = await monthlyReport(db, month, null, groupId);
     if (url.searchParams.get('format') === 'csv') {
-      const csv = ['Nama,Peran,Hadir,Total sesi,Persen',
-        ...rows.map((r) => [r.name, r.role, r.attended, r.total, r.percent ?? ''].map(csvCell).join(','))].join('\r\n');
+      const csv = ['Nama,Peran,Kelas,Hadir,Total sesi,Persen',
+        ...rows.map((r) => [r.name, r.role, r.groups ?? '', r.attended, r.total, r.percent ?? ''].map(csvCell).join(','))].join('\r\n');
       return new Response('\ufeff' + csv, { headers: {
         'Content-Type': 'text/csv; charset=utf-8', 'Cache-Control': 'no-store',
         'Content-Disposition': `attachment; filename="laporan-${month}.csv"` } });
