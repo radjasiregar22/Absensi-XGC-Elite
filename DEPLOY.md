@@ -28,7 +28,7 @@ ADMIN_PASSWORD='isi-password-kuat' node scripts/admin-sql.mjs > admin.sql
 npx wrangler d1 execute absensi-xgc-elite --remote --file admin.sql
 rm admin.sql
 ```
-Login dengan username `admin`.
+Login dengan username `admin`. Perintah migrasi di atas sudah mencakup semua berkas di `migrations/` (termasuk status akun untuk sign up).
 
 ## Uji lokal
 ```bash

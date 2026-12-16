@@ -14,21 +14,42 @@ async function api(path, body) {
 const li = (text) => Object.assign(document.createElement('li'), { textContent: text });
 const fill = (id, items) => $(id).replaceChildren(...items);
 
+let showSignup = false;
 let me, loc, qrTimer, stream, scanning = false;
 
 async function init() {
   try { me = await api('/me'); } catch { me = null; }
-  show('login', !me); show('app', !!me);
+  show('login', !me && !showSignup); show('signup', !me && showSignup); show('app', !!me);
   if (!me) return;
   $('who').textContent = me.name; $('role').textContent = me.role;
   const staff = ['admin', 'coach'].includes(me.role);
   show('scanBox', ['member', 'coach'].includes(me.role));
-  show('coachBox', staff); show('adminBox', me.role === 'admin');
+  show('coachBox', staff); show('adminBox', me.role === 'admin'); show('approvalBox', me.role === 'admin');
+  if (me.role === 'admin') loadUsers();
   show('histBox', ['member', 'coach'].includes(me.role));
   show('parentBox', me.role === 'parent');
   if (me.role === 'parent') loadChildren();
   if (staff) loadTrainings();
   if (['member', 'coach'].includes(me.role)) loadHistory();
+}
+
+async function loadUsers() {
+  const users = await api('/users');
+  const act = (label, path, u) => {
+    const b = Object.assign(document.createElement('button'), { textContent: label });
+    b.style.width = 'auto'; b.style.marginLeft = '.4rem';
+    b.onclick = async () => { try { await api(`/users/${u.id}/${path}`, {}); loadUsers(); } catch (e) { say(e.message); } };
+    return b;
+  };
+  const pend = users.filter((u) => u.status === 'pending');
+  fill('pending', pend.length ? pend.map((u) => {
+    const item = li(`${u.name} (${u.username}, ${u.role})`);
+    item.append(act('Setujui', 'approve', u), act('Tolak', 'reject', u)); return item;
+  }) : [li('Tidak ada')]);
+  const opt = (u) => Object.assign(document.createElement('option'), { value: u.id, textContent: `${u.name} (${u.username})` });
+  const active = users.filter((u) => u.status === 'active');
+  $('lnParent').replaceChildren(...active.filter((u) => u.role === 'parent').map(opt));
+  $('lnMember').replaceChildren(...active.filter((u) => u.role === 'member').map(opt));
 }
 
 async function loadHistory() {
@@ -110,6 +131,21 @@ function stopScan() {
 $('btnLogin').onclick = async () => {
   try { await api('/login', { username: $('u').value, password: $('p').value }); say(''); $('p').value = ''; init(); }
   catch (e) { say(e.message); }
+};
+$('toSignup').onclick = (e) => { e.preventDefault(); showSignup = true; say(''); init(); };
+$('toLogin').onclick = (e) => { e.preventDefault(); showSignup = false; say(''); init(); };
+$('btnSignup').onclick = async () => {
+  try {
+    await api('/signup', { name: $('sName').value, username: $('sUser').value, password: $('sPass').value, role: $('sRole').value });
+    $('sPass').value = ''; showSignup = false; init();
+    say('Pendaftaran terkirim. Tunggu persetujuan admin sebelum masuk.', true);
+  } catch (e) { say(e.message); }
+};
+$('btnLink').onclick = async () => {
+  try {
+    await api('/parent-links', { parent_id: Number($('lnParent').value), member_id: Number($('lnMember').value) });
+    say('Tertaut', true);
+  } catch (e) { say(e.message); }
 };
 $('btnLogout').onclick = async () => { stopScan(); clearInterval(qrTimer); await api('/logout', {}); init(); };
 $('btnScan').onclick = async () => {

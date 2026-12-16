@@ -16,23 +16,25 @@ async function currentUser(env, req) {
   const sid = cookieOf(req, 'sid');
   if (!sid) return null;
   return env.DB.prepare(`SELECT u.id, u.username, u.name, u.role FROM login_sessions s
-    JOIN users u ON u.id = s.user_id WHERE s.id=? AND s.expires_at > ?`).bind(sid, nowSec()).first();
+    JOIN users u ON u.id = s.user_id WHERE s.id=? AND s.expires_at > ? AND u.status='active'`).bind(sid, nowSec()).first();
 }
 function need(user, ...roles) {
   if (!user) throw new HttpError(401, 'Belum login');
   if (!roles.includes(user.role)) throw new HttpError(403, 'Tidak diizinkan');
 }
 
-// --- Pembatas login (tersimpan di D1, jadi berlaku lintas isolate Workers) ---
-async function loginBlocked(db, key) {
+// --- Pembatas percobaan (login dan sign up), tersimpan di D1 sehingga berlaku lintas isolate Workers ---
+async function limited(db, key, max, windowSec) {
   const e = await db.prepare('SELECT fails, first_at FROM login_attempts WHERE key=?').bind(key).first();
   if (!e) return false;
-  if (nowSec() - e.first_at > config.loginWindowSec) { await db.prepare('DELETE FROM login_attempts WHERE key=?').bind(key).run(); return false; }
-  return e.fails >= config.loginMaxFails;
+  if (nowSec() - e.first_at > windowSec) { await db.prepare('DELETE FROM login_attempts WHERE key=?').bind(key).run(); return false; }
+  return e.fails >= max;
 }
-const loginFail = (db, key) => db.prepare(`INSERT INTO login_attempts (key,fails,first_at) VALUES (?,1,?)
+const hit = (db, key, windowSec) => db.prepare(`INSERT INTO login_attempts (key,fails,first_at) VALUES (?1,1,?2)
   ON CONFLICT(key) DO UPDATE SET fails = CASE WHEN ?2 - first_at > ?3 THEN 1 ELSE fails + 1 END,
-  first_at = CASE WHEN ?2 - first_at > ?3 THEN ?2 ELSE first_at END`).bind(key, nowSec(), config.loginWindowSec).run();
+  first_at = CASE WHEN ?2 - first_at > ?3 THEN ?2 ELSE first_at END`).bind(key, nowSec(), windowSec).run();
+const loginBlocked = (db, key) => limited(db, key, config.loginMaxFails, config.loginWindowSec);
+const loginFail = (db, key) => hit(db, key, config.loginWindowSec);
 
 const HISTORY = `SELECT t.title, t.starts_at, a.checked_at, a.distance_m FROM attendance a
   JOIN trainings t ON t.id=a.training_id WHERE a.user_id=? ORDER BY t.starts_at DESC LIMIT 200`;
@@ -53,6 +55,7 @@ async function route(req, env, url, user) {
     // Bila user tidak ada, tetap hitung hash agar waktu respons tidak membocorkan keberadaan user.
     const ok = (await checkPassword(password, u ? u.password_hash : DUMMY_HASH)) && !!u;
     if (!ok) { await loginFail(db, key); throw new HttpError(401, 'Username atau password salah'); }
+    if (u.status !== 'active') throw new HttpError(403, 'Akun Anda menunggu persetujuan admin');
     await db.prepare('DELETE FROM login_attempts WHERE key=?').bind(key).run();
     const sid = randomId();
     await db.prepare('INSERT INTO login_sessions VALUES (?,?,?)').bind(sid, u.id, nowSec() + config.sessionTtlSec).run();
@@ -66,6 +69,41 @@ async function route(req, env, url, user) {
     return json({ ok: true }, 200, { 'Set-Cookie': 'sid=; HttpOnly; Secure; Path=/; Max-Age=0' });
   }
   if (m === 'GET' && p === '/api/me') { need(user, ...ROLES); return json(user); }
+
+  if (m === 'POST' && p === '/api/signup') {
+    const { username, name, role, password } = body;
+    const uname = typeof username === 'string' ? username.trim().toLowerCase() : '';
+    if (!/^[a-z0-9._-]{3,30}$/.test(uname)) throw new HttpError(400, 'Username 3–30 karakter: huruf kecil, angka, titik, strip, garis bawah');
+    if (typeof name !== 'string' || !name.trim() || name.trim().length > 60) throw new HttpError(400, 'Nama wajib diisi (maks. 60 karakter)');
+    if (!config.selfSignupRoles.includes(role)) throw new HttpError(400, 'Pendaftaran mandiri hanya untuk member atau parent');
+    if (typeof password !== 'string' || password.length < 8 || password.length > 200) throw new HttpError(400, 'Password minimal 8 karakter');
+    const key = `signup|${req.headers.get('CF-Connecting-IP') ?? 'unknown'}`;
+    if (await limited(db, key, config.signupMaxPerHour, 3600)) throw new HttpError(429, 'Terlalu banyak pendaftaran dari jaringan ini. Coba lagi nanti.');
+    await hit(db, key, 3600);
+    try {
+      await db.prepare("INSERT INTO users (username,name,role,password_hash,status) VALUES (?,?,?,?,'pending')")
+        .bind(uname, name.trim(), role, await hashPassword(password)).run();
+    } catch (e) {
+      if (String(e.message).includes('UNIQUE')) throw new HttpError(409, 'Username sudah dipakai');
+      throw e;
+    }
+    return json({ pending: true }, 201);
+  }
+  if (m === 'GET' && p === '/api/users') {
+    need(user, 'admin');
+    return json((await db.prepare("SELECT id, username, name, role, status FROM users WHERE role IN ('member','parent') ORDER BY status DESC, name LIMIT 500").all()).results);
+  }
+  let a;
+  if (m === 'POST' && (a = p.match(/^\/api\/users\/(\d+)\/(approve|reject)$/))) {
+    need(user, 'admin');
+    const id = Number(a[1]);
+    // Hanya akun pending yang bisa disetujui/ditolak; tolak = hapus.
+    const r = a[2] === 'approve'
+      ? await db.prepare("UPDATE users SET status='active' WHERE id=? AND status='pending'").bind(id).run()
+      : await db.prepare("DELETE FROM users WHERE id=? AND status='pending'").bind(id).run();
+    if (!r.meta.changes) throw new HttpError(404, 'Akun pending tidak ditemukan');
+    return json({ ok: true });
+  }
 
   if (m === 'POST' && p === '/api/users') {
     need(user, 'admin');

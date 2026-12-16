@@ -19,7 +19,7 @@ async function call(path, { body, cookie, ip = '1.1.1.1' } = {}) {
 }
 const pwHash = await hashPassword('password123');
 for (const [id, u, role] of [[1, 'admin', 'admin'], [2, 'budi', 'member'], [3, 'ibu', 'parent'], [4, 'ibu2', 'parent'], [5, 'coach', 'coach']])
-  await db.prepare('INSERT INTO users VALUES (?,?,?,?,?)').bind(id, u, u, role, pwHash).run();
+  await db.prepare('INSERT INTO users (id,username,name,role,password_hash) VALUES (?,?,?,?,?)').bind(id, u, u, role, pwHash).run();
 await db.prepare('INSERT INTO parent_links VALUES (3,2)').run();
 const login = (username, ip) => call('/api/login', { body: { username, password: 'password123' }, ip });
 
@@ -80,4 +80,64 @@ test('alur penuh: coach buat sesi + QR, member absen lewat API', async () => {
   assert.equal(ok.status, 200);
   assert.equal((await call('/api/attendance/me', { cookie: m.cookie })).data.length, 1);
   assert.equal((await call(`/api/trainings/${t.data.id}/attendance`, { cookie: c.cookie })).data.length, 1);
+});
+
+// ---- Sign up ----
+const signup = (body, ip = '10.0.0.1') => call('/api/signup', { body, ip });
+const adminCookie = async () => (await login('admin', '11.11.11.11')).cookie;
+
+test('signup: akun pending tidak bisa login sampai disetujui admin', async () => {
+  const r = await signup({ username: 'Siti', name: 'Siti', role: 'member', password: 'rahasia123' });
+  assert.equal(r.status, 201);
+  const l = await call('/api/login', { body: { username: 'siti', password: 'rahasia123' }, ip: '12.0.0.1' });
+  assert.equal(l.status, 403);
+  assert.ok(!l.cookie, 'tidak boleh ada cookie sesi');
+  // password salah tetap 401 (tidak membocorkan status)
+  assert.equal((await call('/api/login', { body: { username: 'siti', password: 'salah' }, ip: '12.0.0.2' })).status, 401);
+
+  const a = await adminCookie();
+  const pending = (await call('/api/users', { cookie: a })).data.filter((u) => u.status === 'pending');
+  assert.equal(pending.length, 1);
+  assert.equal((await call(`/api/users/${pending[0].id}/approve`, { cookie: a, body: {} })).status, 200);
+  assert.equal((await call('/api/login', { body: { username: 'siti', password: 'rahasia123' }, ip: '12.0.0.3' })).status, 200);
+  // tidak bisa menyetujui dua kali
+  assert.equal((await call(`/api/users/${pending[0].id}/approve`, { cookie: a, body: {} })).status, 404);
+});
+
+test('signup: role coach/admin dan data tidak valid ditolak', async () => {
+  for (const role of ['admin', 'coach', 'xyz', undefined])
+    assert.equal((await signup({ username: 'jahat', name: 'J', role, password: 'rahasia123' }, '10.0.0.2')).status, 400);
+  assert.equal((await signup({ username: 'ab', name: 'J', role: 'member', password: 'rahasia123' }, '10.0.0.2')).status, 400);
+  assert.equal((await signup({ username: 'ok_user', name: 'J', role: 'member', password: 'pendek' }, '10.0.0.2')).status, 400);
+  assert.equal((await signup({ username: 'a b', name: 'J', role: 'member', password: 'rahasia123' }, '10.0.0.2')).status, 400);
+  assert.equal((await signup({ username: 'ok_user', name: '  ', role: 'member', password: 'rahasia123' }, '10.0.0.2')).status, 400);
+});
+
+test('signup: username duplikat (tanpa peduli huruf besar) ditolak', async () => {
+  assert.equal((await signup({ username: 'BUDI', name: 'X', role: 'member', password: 'rahasia123' }, '10.0.0.3')).status, 409);
+});
+
+test('signup: dibatasi 5 per IP per jam', async () => {
+  for (let i = 0; i < 5; i++)
+    assert.equal((await signup({ username: `baru${i}`, name: 'B', role: 'parent', password: 'rahasia123' }, '10.0.0.4')).status, 201);
+  assert.equal((await signup({ username: 'baru9', name: 'B', role: 'parent', password: 'rahasia123' }, '10.0.0.4')).status, 429);
+});
+
+test('persetujuan: hanya admin; tolak menghapus akun pending, bukan akun aktif', async () => {
+  const a = await adminCookie();
+  const m = await login('budi', '13.0.0.1');
+  assert.equal((await call('/api/users', { cookie: m.cookie })).status, 403);
+  const pend = (await call('/api/users', { cookie: a })).data.filter((u) => u.status === 'pending');
+  assert.ok(pend.length >= 1);
+  assert.equal((await call('/api/users/2/approve', { cookie: m.cookie, body: {} })).status, 403);
+  assert.equal((await call(`/api/users/${pend[0].id}/reject`, { cookie: a, body: {} })).status, 200);
+  assert.equal((await call('/api/users/2/reject', { cookie: a, body: {} })).status, 404); // budi aktif, tidak terhapus
+  assert.equal((await login('budi', '13.0.0.2')).status, 200);
+});
+
+test('admin menautkan parent baru ke member lewat API', async () => {
+  const a = await adminCookie();
+  const users = (await call('/api/users', { cookie: a })).data;
+  const parent = users.find((u) => u.username === 'ibu2');
+  assert.equal((await call('/api/parent-links', { cookie: a, body: { parent_id: parent.id, member_id: 2 } })).status, 201);
 });
