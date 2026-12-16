@@ -92,7 +92,7 @@
     <ul id="report"></ul>
     <a id="csvLink" href="#" download>Unduh CSV</a>
     <br><small>Persen = sesi yang dihadiri ÷ sesi yang sudah selesai pada bulan itu, dihitung sejak akun aktif.
-    Belum ada pengelompokan kelas, jadi semua sesi dihitung untuk semua orang. Bulan mengikuti waktu WIB.</small>
+    Izin/sakit yang disetujui tidak mengurangi persen; "–" berarti semua sesinya dimaafkan atau belum ada sesi selesai. Sesi dihitung menurut kelas. Bulan mengikuti waktu WIB.</small>
   </section>
 
   <section id="classBox" hidden>
@@ -123,6 +123,28 @@
     <select id="nRole"><option>member</option><option>parent</option><option>coach</option><option>admin</option></select>
     <input id="nPass" type="password" placeholder="Password (min. 8)">
     <button id="btnUser">Tambah</button>
+  </section>
+
+  <section id="absBox" hidden>
+    <h2>Izin / sakit</h2>
+    <div id="aWhoWrap">
+      <label for="aWho">Untuk</label>
+      <select id="aWho"></select>
+    </div>
+    <label for="aSession">Sesi</label>
+    <select id="aSession"></select>
+    <label for="aKind">Jenis</label>
+    <select id="aKind"><option value="izin">Izin</option><option value="sakit">Sakit</option></select>
+    <input id="aNote" placeholder="Alasan (opsional)" maxlength="200">
+    <button id="btnAbs">Ajukan</button>
+    <small id="aHint"></small>
+    <h3>Status pengajuan</h3>
+    <ul id="aList"></ul>
+  </section>
+
+  <section id="absPendingBox" hidden>
+    <h2>Pengajuan izin / sakit</h2>
+    <ul id="absPending"></ul>
   </section>
 
   <section id="parentBox" hidden>

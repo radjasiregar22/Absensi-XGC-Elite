@@ -15,12 +15,12 @@ member, parents, dan coaches. Tidak perlu instal aplikasi.
 3. **Pencatatan otomatis** — setiap absen tersimpan (siapa, sesi, waktu, koordinat) sehingga admin tidak mencatat manual.
 
 ## Sengaja belum dibuat, beserta alasannya
-**Status izin/sakit dan pembatalan sesi.** Keduanya menentukan *penyebut* persentase kehadiran; aturan klub
-belum diputuskan, jadi semuanya masih dihitung tidak hadir.
+**Pembatalan sesi, lampiran izin/sakit (mis. surat dokter), dan notifikasi.** Pembatalan sesi memengaruhi
+penyebut persentase tetapi aturan klub belum diputuskan; sesi yang batal sementara tetap dihitung.
 
-**Sudah dibuat setelah rencana awal:** laporan persentase bulanan (angka mentah "hadir X dari Y sesi" selalu
-ditampilkan di samping persen) dan kelompok kelas (Kelas Akademi, KU8–KU18, KU19-23) yang menentukan siapa
-boleh absen di sesi mana dan sesi mana yang dihitung untuk siapa. Aturannya ada di README.
+**Sudah dibuat setelah rencana awal:** laporan persentase bulanan, kelompok kelas (Kelas Akademi, KU8–KU18,
+KU19-23), dan status izin/sakit dengan persetujuan coach/admin. Aturannya ada di README; kebijakan izin/sakit
+terhadap persentase adalah asumsi yang perlu dikonfirmasi dengan aturan klub.
 
 ## Batasan dan risiko (perlu diverifikasi saat membangun)
 - Akses lokasi di browser umumnya mewajibkan **HTTPS** dan izin dari pengguna.

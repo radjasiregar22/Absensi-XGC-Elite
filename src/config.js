@@ -8,5 +8,10 @@ export const config = {
   loginWindowSec: 15 * 60,
   selfSignupRoles: ['member', 'parent'], // coach/admin hanya dibuat admin
   signupMaxPerHour: 5,                   // per IP
+  absenceDaysAfter: 7,                   // izin/sakit boleh diajukan sampai 7 hari setelah sesi selesai
+  absenceNoteMax: 200,
+  // Kebijakan persen: false = izin/sakit yang DISETUJUI dikeluarkan dari penyebut (tidak mengurangi persen).
+  // true = tetap dihitung tidak hadir (hanya ditampilkan terpisah).
+  excusedCountsAsAbsent: false,
   tzOffsetHours: 7,                      // batas bulan laporan memakai WIB (UTC+7, tanpa DST)
 };

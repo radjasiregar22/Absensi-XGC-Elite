@@ -252,9 +252,9 @@ test('CSV: header, BOM, dan injeksi rumus dinetralkan', async () => {
   const bytes = new Uint8Array(await res.arrayBuffer());
   assert.deepEqual([...bytes.slice(0, 3)], [0xef, 0xbb, 0xbf], 'harus berawalan BOM UTF-8 agar Excel membaca benar');
   const text = new TextDecoder().decode(bytes);
-  assert.ok(text.startsWith('Nama,Peran,Kelas,Hadir,Total sesi,Persen'));
+  assert.ok(text.startsWith('Nama,Peran,Kelas,Hadir,Izin,Sakit,Alpa,Total sesi,Persen'));
   assert.ok(text.includes(`"'=HYPERLINK(""x"")"`), text);
-  assert.ok(text.includes('budi,member,,2,3,66.7'), text);
+  assert.ok(text.includes('budi,member,,2,0,0,1,3,66.7'), text);
 });
 
 // ---- Kelompok kelas ----
@@ -381,6 +381,148 @@ test('laporan CSV memuat kolom Kelas', async () => {
   const res = await worker.fetch(new Request('https://x.test/api/reports/monthly?month=2026-03&format=csv',
     { headers: { Cookie: a.cookie, 'CF-Connecting-IP': '40.0.5.1' } }), env);
   const text = new TextDecoder().decode(new Uint8Array(await res.arrayBuffer()));
-  assert.ok(text.includes('kiki,member,KU13,2,3,66.7'), text);
-  assert.ok(text.includes('pelatih,coach,KU14,0,3,0'), text);
+  assert.ok(text.includes('kiki,member,KU13,2,0,0,1,3,66.7'), text);
+  assert.ok(text.includes('pelatih,coach,KU14,0,0,0,3,3,0'), text);
+});
+
+// ---- Izin / sakit ----
+const { config } = await import('../src/config.js');
+const DAY = 86400;
+const nowS = () => Math.floor(Date.now() / 1000);
+const coachCall = async (path, body, ip) => call(path, { body, cookie: (await login('coach', ip)).cookie });
+const mkTrainingAt = (id, starts, gids = []) =>
+  mkTraining(id, starts).then(() => Promise.all(gids.map((g) => db.prepare('INSERT INTO training_groups VALUES (?,?)').bind(id, g).run())));
+const mkAbs = (tid, uid, kind, status) =>
+  db.prepare("INSERT INTO absences (training_id,user_id,kind,status,created_by,created_at) VALUES (?,?,?,?,5,0)").bind(tid, uid, kind, status).run();
+
+test('izin/sakit: laporan menghitung hadir, izin, sakit, alpa; penyebut mengecualikan yang disetujui', async () => {
+  for (const id of [301, 302, 303, 304]) await mkTrainingAt(id, wib(2026, 4, id - 300, 10));
+  await mkTrainingAt(305, wib(2026, 4, 5, 10), [G.KU13]);
+  await mkTrainingAt(306, wib(2026, 4, 6, 10), [G.KU14]);
+  const at = wib(2026, 4, 1, 11);
+  for (const t of [301, 302]) await mkAttend(t, 60, at);                 // kiki (KU13) hadir 301, 302
+  await mkAbs(301, 60, 'izin', 'approved');                              // izin tapi hadir -> hadir menang
+  await mkAbs(303, 60, 'izin', 'approved');
+  await mkAbs(304, 60, 'sakit', 'approved');
+  await mkAbs(305, 60, 'sakit', 'pending');                              // pending = alpa
+  for (const t of [301, 302, 303, 304]) await mkAbs(t, 61, 'izin', 'approved'); // lala (KU14)
+  await mkAbs(306, 61, 'sakit', 'rejected');                             // ditolak = alpa
+  for (const t of [301, 302, 303, 304]) await mkAbs(t, 62, 'sakit', 'approved'); // nono (tanpa kelas)
+  const a = await adminLogin('50.0.0.1');
+  const row = async (id) => (await call('/api/reports/monthly?month=2026-04', { cookie: a.cookie })).data.rows.find((x) => x.id === id);
+  const f = (r) => [r.attended, r.izin, r.sakit, r.alpa, r.total, r.required, r.percent];
+  assert.deepEqual(f(await row(60)), [2, 1, 1, 1, 5, 3, 66.7]);
+  assert.deepEqual(f(await row(61)), [0, 4, 0, 1, 5, 1, 0]);
+  assert.deepEqual(f(await row(62)), [0, 0, 4, 0, 4, 0, null]);          // semua dimaafkan -> tidak ada penyebut
+  config.excusedCountsAsAbsent = true;                                    // kebijakan alternatif
+  try {
+    assert.deepEqual(f(await row(60)), [2, 1, 1, 1, 5, 5, 40]);
+    assert.deepEqual(f(await row(62)), [0, 0, 4, 0, 4, 4, 0]);
+  } finally { config.excusedCountsAsAbsent = false; }
+  const s = await call('/api/summary/me?month=2026-04', { cookie: (await login('kiki', '50.0.0.2')).cookie });
+  assert.deepEqual([s.data.attended, s.data.izin, s.data.sakit, s.data.alpa, s.data.percent], [2, 1, 1, 1, 66.7]);
+});
+
+test('izin/sakit: alur member -> pending -> staf menyetujui', async () => {
+  const sid = 401; await mkTrainingAt(sid, nowS() + DAY);
+  const m = await login('budi', '50.1.0.1');
+  const post = (body, cookie = m.cookie) => call('/api/absences', { cookie, body });
+  assert.equal((await post({ training_id: sid, kind: 'cuti' })).status, 400);
+  assert.equal((await post({ training_id: 'x', kind: 'izin' })).status, 400);
+  assert.equal((await post({ training_id: sid, kind: 'izin', note: 'x'.repeat(201) })).status, 400);
+  assert.equal((await post({ training_id: sid, kind: 'izin', user_id: 60 })).status, 403);   // bukan dirinya
+  assert.equal((await post({ training_id: 99999, kind: 'izin' })).status, 400);
+  const r1 = await post({ training_id: sid, kind: 'izin', note: 'acara keluarga' });
+  assert.deepEqual([r1.status, r1.data.status], [201, 'pending']);
+  assert.equal((await post({ training_id: sid, kind: 'sakit', note: 'demam' })).status, 201); // ubah selagi pending
+  const opts = (await call('/api/absence-options', { cookie: m.cookie })).data.sessions.find((x) => x.id === sid);
+  assert.deepEqual([opts.absence_kind, opts.absence_status, opts.attended], ['sakit', 'pending', 0]);
+  // staf melihat dan memutuskan
+  const c = await login('coach', '50.1.0.2');
+  const pend = (await call('/api/absences/pending', { cookie: c.cookie })).data;
+  const item = pend.find((x) => x.user_name === 'budi' && x.kind === 'sakit');
+  assert.ok(item && item.note === 'demam');
+  assert.equal((await call(`/api/absences/${item.id}/decide`, { cookie: m.cookie, body: { decision: 'approve' } })).status, 403); // member tak boleh
+  assert.equal((await call(`/api/absences/${item.id}/decide`, { cookie: c.cookie, body: { decision: 'mungkin' } })).status, 400);
+  assert.equal((await call(`/api/absences/${item.id}/decide`, { cookie: c.cookie, body: { decision: 'approve' } })).status, 200);
+  assert.equal((await post({ training_id: sid, kind: 'izin' })).status, 409);                    // sudah disetujui
+  assert.equal((await call(`/api/absences/${item.id}/cancel`, { cookie: m.cookie, body: {} })).status, 403); // tak bisa batal setelah disetujui
+  assert.ok(!(await call('/api/absences/pending', { cookie: c.cookie })).data.some((x) => x.id === item.id));
+  assert.equal((await call(`/api/absences/${item.id}/cancel`, { cookie: c.cookie, body: {} })).status, 200); // staf boleh
+  assert.equal((await post({ training_id: sid, kind: 'izin' })).status, 201);                    // bisa ajukan lagi
+  const mine = (await call('/api/absences/pending', { cookie: c.cookie })).data.find((x) => x.user_name === 'budi');
+  assert.equal((await call(`/api/absences/${mine.id}/cancel`, { cookie: m.cookie, body: {} })).status, 200); // pemilik batal saat pending
+});
+
+test('izin/sakit: orang tua hanya untuk anak tertaut', async () => {
+  await db.prepare('INSERT OR IGNORE INTO parent_links VALUES (3,2)').run();
+  const sid = 402; await mkTrainingAt(sid, nowS() + DAY);
+  const p = await login('ibu', '50.2.0.1');
+  const post = (body) => call('/api/absences', { cookie: p.cookie, body });
+  assert.equal((await post({ training_id: sid, kind: 'sakit' })).status, 403);                  // tanpa user_id
+  assert.equal((await post({ training_id: sid, kind: 'sakit', user_id: 60 })).status, 403);     // bukan anaknya
+  assert.deepEqual([(await post({ training_id: sid, kind: 'sakit', user_id: 2 })).status], [201]);
+  assert.equal((await call('/api/absence-options?user_id=60', { cookie: p.cookie })).status, 403);
+  const o = await call('/api/absence-options?user_id=2', { cookie: p.cookie });
+  assert.equal(o.data.sessions.find((x) => x.id === sid).absence_status, 'pending');
+  assert.equal((await call('/api/absences/pending', { cookie: p.cookie })).status, 403);
+  await db.prepare('DELETE FROM absences WHERE training_id=402').run();
+});
+
+test('izin/sakit: sesi harus untuk kelas anggota, dalam batas waktu, dan belum hadir', async () => {
+  const k = await login('kiki', '50.3.0.1');           // KU13
+  const post = (body, cookie = k.cookie) => call('/api/absences', { cookie, body });
+  await mkTrainingAt(403, nowS() + DAY, [G.KU14]);
+  assert.equal((await post({ training_id: 403, kind: 'izin' })).status, 400);                   // kelas lain
+  const old = (d) => nowS() - d * DAY - 7200;            // mulai d hari lalu (selesai ~d hari lalu - 0)
+  await mkTrainingAt(404, old(8)); await mkTrainingAt(405, old(5));
+  assert.equal((await post({ training_id: 404, kind: 'izin' })).status, 400);                   // lewat 7 hari
+  assert.equal((await post({ training_id: 405, kind: 'izin' })).status, 201);                   // masih boleh (lapor terlambat)
+  await mkTrainingAt(406, nowS() - 3600); await mkAttend(406, 60, nowS() - 3000);
+  assert.equal((await post({ training_id: 406, kind: 'izin' })).status, 409);                   // sudah hadir
+  const ids = (await call('/api/absence-options', { cookie: k.cookie })).data.sessions.map((x) => x.id);
+  assert.ok(ids.includes(405) && !ids.includes(404) && !ids.includes(403));
+  await db.prepare('DELETE FROM absences WHERE training_id IN (405)').run();
+});
+
+test('izin/sakit: staf mencatat langsung; batas wewenang coach dan admin', async () => {
+  const sid = 407; await mkTrainingAt(sid, nowS() + DAY);
+  const c = await login('coach', '50.4.0.1');
+  const a = await adminLogin('50.4.0.2');
+  const post = (body, cookie) => call('/api/absences', { cookie, body });
+  const direct = await post({ training_id: sid, kind: 'sakit', user_id: 2, note: 'dari orang tua via WA' }, c.cookie);
+  assert.deepEqual([direct.status, direct.data.status], [201, 'approved']);                    // langsung disetujui
+  assert.equal((await call('/api/absence-options?user_id=2', { cookie: c.cookie })).data.sessions.find((x) => x.id === sid).absence_status, 'approved');
+  assert.equal((await post({ training_id: sid, kind: 'izin', user_id: 63 }, c.cookie)).status, 403);  // coach lain: hanya admin
+  assert.equal((await post({ training_id: sid, kind: 'izin', user_id: 3 }, c.cookie)).status, 404);   // parent bukan anggota
+  const self = await post({ training_id: sid, kind: 'izin' }, c.cookie);                       // coach untuk dirinya -> pending
+  assert.deepEqual([self.status, self.data.status], [201, 'pending']);
+  const coachPending = (await call('/api/absences/pending', { cookie: a.cookie })).data.find((x) => x.user_name === 'coach');
+  assert.ok(coachPending, 'admin melihat pengajuan coach');
+  assert.ok(!(await call('/api/absences/pending', { cookie: c.cookie })).data.some((x) => x.user_role === 'coach'), 'coach tidak melihat pengajuan coach');
+  assert.equal((await call(`/api/absences/${coachPending.id}/decide`, { cookie: c.cookie, body: { decision: 'approve' } })).status, 403); // tak bisa menyetujui diri
+  assert.equal((await call(`/api/absences/${coachPending.id}/decide`, { cookie: a.cookie, body: { decision: 'approve' } })).status, 200);
+  assert.ok((await post({ training_id: sid, kind: 'izin', user_id: 63 }, a.cookie)).status === 201); // admin untuk coach lain
+  assert.ok((await post({ training_id: sid, kind: 'izin' }, a.cookie)).status >= 400);        // admin tidak punya absensi
+  // daftar anggota untuk formulir staf
+  assert.equal((await call('/api/members', { cookie: (await login('budi', '50.4.0.3')).cookie })).status, 403);
+  const mem = (await call('/api/members', { cookie: c.cookie })).data;
+  assert.ok(mem.length > 0 && mem.every((x) => ['member', 'coach'].includes(x.role)));
+});
+
+test('izin/sakit: hadir (check-in) menggugurkan izin/sakit pada sesi yang sama', async () => {
+  const c = await login('coach', '50.5.0.1');
+  const t = await call('/api/trainings', { cookie: c.cookie, body: { title: 'Hari ini', lat: -6.2, lng: 106.8, radius_m: 200, starts_at: nowS(), ends_at: nowS() + 3600 } });
+  const m = await login('nono', '50.5.0.2');
+  assert.equal((await call('/api/absences', { cookie: m.cookie, body: { training_id: t.data.id, kind: 'izin' } })).status, 201);
+  const { makeToken } = await import('../src/qrtoken.js');
+  const token = await makeToken(env.QR_SECRET, t.data.id);
+  assert.equal((await call('/api/checkin', { cookie: m.cookie, body: { token, lat: -6.2, lng: 106.8, accuracy: 5 } })).status, 200);
+  assert.equal((await db.prepare('SELECT count(*) c FROM absences WHERE training_id=? AND user_id=62').bind(t.data.id).first()).c, 0);
+});
+
+test('izin/sakit: wajib login', async () => {
+  for (const path of ['/api/absence-options', '/api/absences/pending', '/api/members'])
+    assert.equal((await call(path)).status, 401);
+  assert.equal((await call('/api/absences', { body: { training_id: 1, kind: 'izin' } })).status, 401);
 });

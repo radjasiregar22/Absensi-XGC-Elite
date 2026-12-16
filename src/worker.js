@@ -79,11 +79,19 @@ async function monthlyReport(db, month, userId = null, groupId = null) {
                     WHERE tg.training_id=t.id AND ug.user_id=u.id))`;
   const rows = (await db.prepare(`SELECT u.id, u.name, u.role, ${GROUP_NAMES_OF_USER} AS groups,
       (SELECT count(*) FROM trainings t WHERE ${counted}) AS total,
-      (SELECT count(*) FROM attendance a JOIN trainings t ON t.id=a.training_id WHERE a.user_id=u.id AND ${counted}) AS attended
+      (SELECT count(*) FROM attendance a JOIN trainings t ON t.id=a.training_id WHERE a.user_id=u.id AND ${counted}) AS attended,
+      (SELECT count(*) FROM absences ab JOIN trainings t ON t.id=ab.training_id WHERE ab.user_id=u.id AND ab.status='approved' AND ab.kind='izin' AND ${counted}
+         AND NOT EXISTS (SELECT 1 FROM attendance a2 WHERE a2.training_id=t.id AND a2.user_id=u.id)) AS izin,
+      (SELECT count(*) FROM absences ab JOIN trainings t ON t.id=ab.training_id WHERE ab.user_id=u.id AND ab.status='approved' AND ab.kind='sakit' AND ${counted}
+         AND NOT EXISTS (SELECT 1 FROM attendance a2 WHERE a2.training_id=t.id AND a2.user_id=u.id)) AS sakit
     FROM users u WHERE u.status='active' AND u.role IN ('member','coach') AND (?4 IS NULL OR u.id=?4)
       AND (?5 IS NULL OR EXISTS (SELECT 1 FROM user_groups ug WHERE ug.user_id=u.id AND ug.group_id=?5))
     ORDER BY u.role, u.name`).bind(from, to, nowSec(), userId, groupId).all()).results;
-  return rows.map((r) => ({ ...r, percent: r.total ? Math.round((r.attended * 1000) / r.total) / 10 : null }));
+  return rows.map((r) => {
+    const alpa = r.total - r.attended - r.izin - r.sakit;               // tidak hadir tanpa keterangan
+    const required = config.excusedCountsAsAbsent ? r.total : r.total - r.izin - r.sakit; // penyebut persen
+    return { ...r, alpa, required, percent: required > 0 ? Math.round((r.attended * 1000) / required) / 10 : null };
+  });
 }
 // Cegah injeksi rumus saat CSV dibuka di spreadsheet.
 const csvCell = (v) => {
@@ -91,6 +99,35 @@ const csvCell = (v) => {
   if (/^[=+\-@\t\r]/.test(t)) t = "'" + t;
   return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
 };
+
+// --- Izin / sakit ---
+const KINDS = ['izin', 'sakit'];
+const isStaff = (u) => u.role === 'admin' || u.role === 'coach';
+const APPLICABLE = `(NOT EXISTS (SELECT 1 FROM training_groups tg WHERE tg.training_id=t.id)
+  OR EXISTS (SELECT 1 FROM training_groups tg JOIN user_groups ug ON ug.group_id=tg.group_id WHERE tg.training_id=t.id AND ug.user_id=?))`;
+
+/** Siapa yang diwakili permintaan ini, dan apakah pemanggil berhak atasnya. */
+async function absenceTarget(db, user, userIdParam) {
+  let id;
+  if (user.role === 'member') {
+    if (userIdParam != null && Number(userIdParam) !== user.id) throw new HttpError(403, 'Tidak diizinkan');
+    id = user.id;
+  } else if (user.role === 'parent') {
+    id = Number(userIdParam);
+    if (!Number.isInteger(id) || !await db.prepare('SELECT 1 x FROM parent_links WHERE parent_id=? AND member_id=?').bind(user.id, id).first())
+      throw new HttpError(403, 'Tidak diizinkan');
+  } else if (isStaff(user)) {
+    id = userIdParam == null ? user.id : Number(userIdParam);
+    if (!Number.isInteger(id)) throw new HttpError(400, 'user_id tidak valid');
+  } else throw new HttpError(403, 'Tidak diizinkan');
+  const t = await db.prepare("SELECT id, name, role FROM users WHERE id=? AND status='active' AND role IN ('member','coach')").bind(id).first();
+  if (!t) throw new HttpError(404, 'Member atau coach tidak ditemukan');
+  // Coach hanya mengurus member; izin sesama coach hanya oleh admin atau yang bersangkutan.
+  if (user.role === 'coach' && t.role === 'coach' && t.id !== user.id) throw new HttpError(403, 'Tidak diizinkan');
+  return t;
+}
+/** Staf boleh memutuskan pengajuan member; coach tidak boleh memutuskan pengajuan dirinya sendiri atau coach lain. */
+const canDecide = (user, target) => user.role === 'admin' || (user.role === 'coach' && target.role === 'member');
 
 const HISTORY = `SELECT t.title, t.starts_at, a.checked_at, a.distance_m FROM attendance a
   JOIN trainings t ON t.id=a.training_id WHERE a.user_id=? ORDER BY t.starts_at DESC LIMIT 200`;
@@ -294,8 +331,8 @@ async function route(req, env, url, user) {
     }
     const rows = await monthlyReport(db, month, null, groupId);
     if (url.searchParams.get('format') === 'csv') {
-      const csv = ['Nama,Peran,Kelas,Hadir,Total sesi,Persen',
-        ...rows.map((r) => [r.name, r.role, r.groups ?? '', r.attended, r.total, r.percent ?? ''].map(csvCell).join(','))].join('\r\n');
+      const csv = ['Nama,Peran,Kelas,Hadir,Izin,Sakit,Alpa,Total sesi,Persen',
+        ...rows.map((r) => [r.name, r.role, r.groups ?? '', r.attended, r.izin, r.sakit, r.alpa, r.total, r.percent ?? ''].map(csvCell).join(','))].join('\r\n');
       return new Response('\ufeff' + csv, { headers: {
         'Content-Type': 'text/csv; charset=utf-8', 'Cache-Control': 'no-store',
         'Content-Disposition': `attachment; filename="laporan-${month}.csv"` } });
@@ -307,6 +344,83 @@ async function route(req, env, url, user) {
     const month = monthParam(url);
     return json({ month, ...(await monthlyReport(db, month, user.id))[0] });
   }
+  // ---- izin / sakit ----
+  if (m === 'GET' && p === '/api/members') {
+    need(user, 'admin', 'coach');
+    const rows = (await db.prepare(`SELECT u.id, u.name, u.role, ${GROUP_NAMES_OF_USER} AS groups FROM users u
+      WHERE u.status='active' AND u.role IN ('member','coach') ORDER BY u.role, u.name LIMIT 500`).all()).results;
+    return json(rows);
+  }
+  if (m === 'GET' && p === '/api/absence-options') {
+    need(user, 'member', 'parent', 'coach', 'admin');
+    const target = await absenceTarget(db, user, url.searchParams.get('user_id'));
+    const now = nowSec();
+    const rows = (await db.prepare(`SELECT t.id, t.title, t.starts_at, t.ends_at,
+        (SELECT group_concat(name, ', ') FROM (SELECT g.name FROM training_groups tg JOIN class_groups g ON g.id=tg.group_id WHERE tg.training_id=t.id ORDER BY g.sort)) AS groups,
+        EXISTS (SELECT 1 FROM attendance a WHERE a.training_id=t.id AND a.user_id=?1) AS attended,
+        ab.id AS absence_id, ab.kind AS absence_kind, ab.status AS absence_status, ab.note AS absence_note
+      FROM trainings t LEFT JOIN absences ab ON ab.training_id=t.id AND ab.user_id=?1
+      WHERE ${APPLICABLE.replace('?', '?1')} AND t.ends_at >= ?2 AND t.starts_at <= ?3
+      ORDER BY t.starts_at DESC LIMIT 60`)
+      .bind(target.id, now - config.absenceDaysAfter * 86400, now + 30 * 86400).all()).results;
+    return json({ user: { id: target.id, name: target.name }, sessions: rows });
+  }
+  if (m === 'POST' && p === '/api/absences') {
+    need(user, 'member', 'parent', 'coach', 'admin');
+    const { training_id, kind, note = '' } = body;
+    if (!KINDS.includes(kind)) throw new HttpError(400, 'Jenis harus izin atau sakit');
+    if (!Number.isInteger(training_id)) throw new HttpError(400, 'Pilih sesi');
+    if (typeof note !== 'string' || note.length > config.absenceNoteMax) throw new HttpError(400, `Catatan maksimal ${config.absenceNoteMax} karakter`);
+    const target = await absenceTarget(db, user, body.user_id);
+    if (user.role === 'admin' && target.id === user.id) throw new HttpError(400, 'Pilih anggota yang dicatat');
+    const t = await db.prepare(`SELECT t.* FROM trainings t WHERE t.id=? AND ${APPLICABLE}`).bind(training_id, target.id).first();
+    if (!t) throw new HttpError(400, 'Sesi tidak ditemukan atau bukan untuk kelas anggota ini');
+    const now = nowSec();
+    if (now > t.ends_at + config.absenceDaysAfter * 86400) throw new HttpError(400, `Batas pengajuan (${config.absenceDaysAfter} hari setelah sesi) sudah lewat`);
+    if (await db.prepare('SELECT 1 x FROM attendance WHERE training_id=? AND user_id=?').bind(t.id, target.id).first())
+      throw new HttpError(409, 'Sudah tercatat hadir di sesi ini');
+    // Staf yang mencatat untuk orang lain langsung disetujui; pengajuan sendiri/orang tua menunggu persetujuan.
+    const direct = isStaff(user) && target.id !== user.id;
+    const existing = await db.prepare('SELECT status FROM absences WHERE training_id=? AND user_id=?').bind(t.id, target.id).first();
+    if (existing?.status === 'approved' && !direct) throw new HttpError(409, 'Sudah disetujui; hubungi coach/admin untuk mengubah');
+    const status = direct ? 'approved' : 'pending';
+    await db.prepare(`INSERT INTO absences (training_id,user_id,kind,note,status,created_by,created_at,decided_by,decided_at)
+      VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)
+      ON CONFLICT(training_id,user_id) DO UPDATE SET kind=?3, note=?4, status=?5, created_by=?6, created_at=?7, decided_by=?8, decided_at=?9`)
+      .bind(t.id, target.id, kind, note.trim(), status, user.id, now, direct ? user.id : null, direct ? now : null).run();
+    return json({ status }, 201);
+  }
+  if (m === 'GET' && p === '/api/absences/pending') {
+    need(user, 'admin', 'coach');
+    const rows = (await db.prepare(`SELECT ab.id, ab.kind, ab.note, ab.created_at, u.name AS user_name, u.role AS user_role,
+        ${GROUP_NAMES_OF_USER} AS groups, t.title, t.starts_at
+      FROM absences ab JOIN users u ON u.id=ab.user_id JOIN trainings t ON t.id=ab.training_id
+      WHERE ab.status='pending' AND (?1 = 'admin' OR (u.role='member')) ORDER BY ab.created_at LIMIT 200`).bind(user.role).all()).results;
+    return json(rows);
+  }
+  let ab;
+  if (m === 'POST' && (ab = p.match(/^\/api\/absences\/(\d+)\/(decide|cancel)$/))) {
+    need(user, 'member', 'parent', 'coach', 'admin');
+    const row = await db.prepare(`SELECT ab.id, ab.status, ab.created_by, u.id AS uid, u.role AS urole FROM absences ab
+      JOIN users u ON u.id=ab.user_id WHERE ab.id=?`).bind(Number(ab[1])).first();
+    if (!row) throw new HttpError(404, 'Tidak ditemukan');
+    const target = { id: row.uid, role: row.urole };
+    if (ab[2] === 'decide') {
+      if (!isStaff(user) || !canDecide(user, target) || target.id === user.id) throw new HttpError(403, 'Tidak diizinkan');
+      const d = body.decision;
+      if (!['approve', 'reject'].includes(d)) throw new HttpError(400, 'Keputusan harus approve atau reject');
+      await db.prepare('UPDATE absences SET status=?, decided_by=?, decided_at=? WHERE id=?')
+        .bind(d === 'approve' ? 'approved' : 'rejected', user.id, nowSec(), row.id).run();
+      return json({ ok: true });
+    }
+    // cancel: pembuat boleh membatalkan selama belum disetujui; staf yang berwenang boleh kapan saja
+    const own = row.created_by === user.id && row.status !== 'approved';
+    const staff = isStaff(user) && (user.role === 'admin' || target.role === 'member');
+    if (!own && !staff) throw new HttpError(403, 'Tidak diizinkan');
+    await db.prepare('DELETE FROM absences WHERE id=?').bind(row.id).run();
+    return json({ ok: true });
+  }
+
   if (m === 'GET' && p === '/api/children') {
     need(user, 'parent');
     return json((await db.prepare(`SELECT u.id, u.name FROM parent_links l JOIN users u ON u.id=l.member_id
