@@ -1,6 +1,6 @@
 import QRCode from 'qrcode';
 import { config } from './config.js';
-import { checkPassword, hashPassword, DUMMY_HASH, randomId } from './crypto.js';
+import { checkPassword, hashPassword, DUMMY_HASH, randomId, safeEqual } from './crypto.js';
 import { makeToken } from './qrtoken.js';
 import { checkIn, HttpError } from './checkin.js';
 import { validCoord } from './geo.js';
@@ -70,6 +70,32 @@ async function route(req, env, url, user) {
   }
   if (m === 'GET' && p === '/api/me') { need(user, ...ROLES); return json(user); }
 
+  // Pembuatan admin pertama tanpa komputer: butuh secret SETUP_KEY dari dasbor Cloudflare.
+  // Hanya berfungsi selama BELUM ada admin; setelah itu selalu ditolak (404).
+  if (m === 'POST' && p === '/api/setup') {
+    const { setup_key, username, name, password } = body;
+    if (!env.SETUP_KEY) throw new HttpError(404, 'Tidak ditemukan');
+    const key = `setup|${req.headers.get('CF-Connecting-IP') ?? 'unknown'}`;
+    if (await limited(db, key, config.loginMaxFails, config.loginWindowSec)) throw new HttpError(429, 'Terlalu banyak percobaan. Coba lagi 15 menit lagi.');
+    if (await db.prepare("SELECT 1 x FROM users WHERE role='admin' LIMIT 1").first()) throw new HttpError(404, 'Tidak ditemukan');
+    if (typeof setup_key !== 'string' || !safeEqual(setup_key, env.SETUP_KEY)) {
+      await hit(db, key, config.loginWindowSec);
+      throw new HttpError(403, 'Kunci setup salah');
+    }
+    const uname = typeof username === 'string' ? username.trim().toLowerCase() : '';
+    if (!/^[a-z0-9._-]{3,30}$/.test(uname)) throw new HttpError(400, 'Username 3–30 karakter: huruf kecil, angka, titik, strip, garis bawah');
+    if (typeof name !== 'string' || !name.trim() || name.trim().length > 60) throw new HttpError(400, 'Nama wajib diisi (maks. 60 karakter)');
+    if (typeof password !== 'string' || password.length < 8 || password.length > 200) throw new HttpError(400, 'Password minimal 8 karakter');
+    // Atomik: sisipkan hanya jika masih belum ada admin (mencegah dua permintaan serentak membuat dua admin).
+    const r = await db.prepare(`INSERT INTO users (username,name,role,password_hash)
+      SELECT ?,?,'admin',? WHERE NOT EXISTS (SELECT 1 FROM users WHERE role='admin')`)
+      .bind(uname, name.trim(), await hashPassword(password)).run().catch((e) => {
+        if (String(e.message).includes('UNIQUE')) throw new HttpError(409, 'Username sudah dipakai');
+        throw e;
+      });
+    if (!r.meta.changes) throw new HttpError(404, 'Tidak ditemukan');
+    return json({ ok: true }, 201);
+  }
   if (m === 'POST' && p === '/api/signup') {
     const { username, name, role, password } = body;
     const uname = typeof username === 'string' ? username.trim().toLowerCase() : '';

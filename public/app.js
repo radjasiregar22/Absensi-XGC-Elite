@@ -19,7 +19,9 @@ let me, loc, qrTimer, stream, scanning = false;
 
 async function init() {
   try { me = await api('/me'); } catch { me = null; }
-  show('login', !me && !showSignup); show('signup', !me && showSignup); show('app', !!me);
+  const setup = location.hash === '#setup';
+  show('setup', !me && setup);
+  show('login', !me && !showSignup && !setup); show('signup', !me && showSignup && !setup); show('app', !!me);
   if (!me) return;
   $('who').textContent = me.name; $('role').textContent = me.role;
   const staff = ['admin', 'coach'].includes(me.role);
@@ -147,6 +149,14 @@ $('btnLink').onclick = async () => {
     say('Tertaut', true);
   } catch (e) { say(e.message); }
 };
+$('btnSetup').onclick = async () => {
+  try {
+    await api('/setup', { setup_key: $('xKey').value, name: $('xName').value, username: $('xUser').value, password: $('xPass').value });
+    $('xKey').value = ''; $('xPass').value = ''; location.hash = '';
+    init(); say('Admin dibuat. Silakan masuk.', true);
+  } catch (e) { say(e.message); }
+};
+window.addEventListener('hashchange', init);
 $('btnLogout').onclick = async () => { stopScan(); clearInterval(qrTimer); await api('/logout', {}); init(); };
 $('btnScan').onclick = async () => {
   if (scanning) return stopScan();

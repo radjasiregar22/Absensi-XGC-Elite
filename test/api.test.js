@@ -141,3 +141,35 @@ test('admin menautkan parent baru ke member lewat API', async () => {
   const parent = users.find((u) => u.username === 'ibu2');
   assert.equal((await call('/api/parent-links', { cookie: a, body: { parent_id: parent.id, member_id: 2 } })).status, 201);
 });
+
+// ---- Setup admin pertama ----
+const setup = (body, ip) => call('/api/setup', { body, ip });
+const good = { setup_key: 'kunci-setup-tes', username: 'Pemilik', name: 'Pemilik', password: 'rahasia123' };
+
+test('setup: nonaktif bila SETUP_KEY tidak di-set', async () => {
+  assert.equal((await setup(good, '20.0.0.1')).status, 404);
+});
+
+test('setup: ditolak selama sudah ada admin, walau kunci benar', async () => {
+  env.SETUP_KEY = 'kunci-setup-tes';
+  assert.equal((await setup(good, '20.0.0.2')).status, 404);
+  delete env.SETUP_KEY;
+});
+
+test('setup: kunci salah dibatasi; kunci benar membuat satu admin lalu menutup', async () => {
+  await db.prepare("DELETE FROM login_sessions").run();
+  await db.prepare("DELETE FROM parent_links").run();
+  await db.prepare("DELETE FROM attendance").run();
+  await db.prepare("DELETE FROM trainings").run();
+  await db.prepare("DELETE FROM users WHERE role='admin'").run(); // simulasi instalasi baru tanpa admin
+  env.SETUP_KEY = 'kunci-setup-tes';
+  for (let i = 0; i < 5; i++) assert.equal((await setup({ ...good, setup_key: 'salah' }, '20.0.0.3')).status, 403);
+  assert.equal((await setup(good, '20.0.0.3')).status, 429);                  // diblokir, walau kunci benar
+  assert.equal((await setup({ ...good, password: 'pendek' }, '20.0.0.4')).status, 400);
+  assert.equal((await setup(good, '20.0.0.4')).status, 201);
+  assert.equal((await setup({ ...good, username: 'lain' }, '20.0.0.5')).status, 404); // sudah ada admin
+  const l = await call('/api/login', { body: { username: 'pemilik', password: 'rahasia123' }, ip: '20.0.0.6' });
+  assert.equal(l.status, 200);
+  assert.equal(l.data.role, 'admin');
+  delete env.SETUP_KEY;
+});
