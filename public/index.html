@@ -13,6 +13,8 @@
   #qr svg{width:100%;height:auto}
   #msg{font-weight:600}.err{color:#b00020}.ok{color:#0a7d2c}
   li{margin:.25rem 0}
+  label{display:block;margin-top:.4rem;font-size:.9rem;font-weight:600}
+  input[type=datetime-local]{display:block;width:100%;max-width:100%;min-width:0;min-height:2.6rem;-webkit-appearance:none;appearance:none}
 </style>
 </head>
 <body>
@@ -60,8 +62,11 @@
   <section id="coachBox" hidden>
     <h2>Sesi latihan</h2>
     <input id="tTitle" placeholder="Judul sesi">
+    <label for="tStart">Mulai</label>
     <input id="tStart" type="datetime-local">
+    <label for="tEnd">Selesai</label>
     <input id="tEnd" type="datetime-local">
+    <small>Absen dibuka 30 menit sebelum mulai dan ditutup saat selesai.</small>
     <button id="btnLoc">Pakai lokasi saya sebagai titik latihan</button>
     <small id="locInfo">Lokasi belum dipilih (radius 200 m)</small>
     <button id="btnCreate">Buat sesi</button>
@@ -74,7 +79,9 @@
     <h2>Menunggu persetujuan</h2>
     <ul id="pending"></ul>
     <h3>Tautkan parent ke member</h3>
+    <label for="lnParent">Parent</label>
     <select id="lnParent"></select>
+    <label for="lnMember">Member</label>
     <select id="lnMember"></select>
     <button id="btnLink">Tautkan</button>
   </section>

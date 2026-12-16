@@ -14,6 +14,14 @@ async function api(path, body) {
 const li = (text) => Object.assign(document.createElement('li'), { textContent: text });
 const fill = (id, items) => $(id).replaceChildren(...items);
 
+// Nilai bawaan form sesi: mulai sekarang, selesai 2 jam lagi (waktu lokal perangkat).
+const localInput = (d) => new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+function defaultTimes() {
+  const now = new Date();
+  $('tStart').value = localInput(now);
+  $('tEnd').value = localInput(new Date(now.getTime() + 2 * 3600 * 1000));
+}
+
 let showSignup = false;
 let me, loc, qrTimer, stream, scanning = false;
 
@@ -31,7 +39,7 @@ async function init() {
   show('histBox', ['member', 'coach'].includes(me.role));
   show('parentBox', me.role === 'parent');
   if (me.role === 'parent') loadChildren();
-  if (staff) loadTrainings();
+  if (staff) { defaultTimes(); loadTrainings(); }
   if (['member', 'coach'].includes(me.role)) loadHistory();
 }
 
@@ -175,11 +183,15 @@ $('btnLoc').onclick = async () => {
 $('btnCreate').onclick = async () => {
   try {
     if (!loc) throw new Error('Pilih lokasi dulu');
+    const starts = Math.floor(new Date($('tStart').value) / 1000);
+    const ends = Math.floor(new Date($('tEnd').value) / 1000);
+    if (!Number.isFinite(starts) || !Number.isFinite(ends)) throw new Error('Isi waktu mulai dan selesai');
+    if (ends <= starts) throw new Error('Waktu selesai harus setelah waktu mulai');
+    if (ends < Date.now() / 1000) throw new Error('Waktu selesai sudah lewat; sesi ini tidak bisa dipakai absen');
     await api('/trainings', {
-      title: $('tTitle').value, lat: loc.latitude, lng: loc.longitude, radius_m: 200,
-      starts_at: Math.floor(new Date($('tStart').value) / 1000), ends_at: Math.floor(new Date($('tEnd').value) / 1000),
+      title: $('tTitle').value, lat: loc.latitude, lng: loc.longitude, radius_m: 200, starts_at: starts, ends_at: ends,
     });
-    say('Sesi dibuat', true); loadTrainings();
+    say('Sesi dibuat', true); defaultTimes(); loadTrainings();
   } catch (e) { say(e.message); }
 };
 $('btnUser').onclick = async () => {
