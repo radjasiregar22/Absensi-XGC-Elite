@@ -8,4 +8,5 @@ export const config = {
   loginWindowSec: 15 * 60,
   selfSignupRoles: ['member', 'parent'], // coach/admin hanya dibuat admin
   signupMaxPerHour: 5,                   // per IP
+  tzOffsetHours: 7,                      // batas bulan laporan memakai WIB (UTC+7, tanpa DST)
 };

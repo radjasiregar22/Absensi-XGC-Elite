@@ -173,3 +173,86 @@ test('setup: kunci salah dibatasi; kunci benar membuat satu admin lalu menutup',
   assert.equal(l.data.role, 'admin');
   delete env.SETUP_KEY;
 });
+
+// ---- Laporan bulanan ----
+const adminLogin = (ip) => call('/api/login', { body: { username: 'pemilik', password: 'rahasia123' }, ip }); // admin dari tes setup
+const wib = (y, mo, d, h, mi = 0) => Date.UTC(y, mo - 1, d, h, mi) / 1000 - 7 * 3600; // waktu WIB -> epoch detik
+const mkTraining = (id, starts) =>
+  db.prepare('INSERT INTO trainings (id,title,lat,lng,radius_m,starts_at,ends_at,created_by) VALUES (?,?,?,?,200,?,?,5)')
+    .bind(id, `Sesi ${id}`, -6.2, 106.8, starts, starts + 7200).run();
+const mkAttend = (tid, uid, at) =>
+  db.prepare('INSERT INTO attendance (training_id,user_id,checked_at,lat,lng,accuracy_m,distance_m) VALUES (?,?,?,?,?,5,10)')
+    .bind(tid, uid, at, -6.2, 106.8).run();
+
+test('laporan: persen benar, batas bulan WIB, sesi di luar bulan tidak dihitung', async () => {
+  await mkTraining(101, wib(2026, 1, 1, 0, 30));   // 1 Jan 00:30 WIB (= 31 Des 17:30 UTC) -> Januari
+  await mkTraining(102, wib(2026, 1, 15, 10));
+  await mkTraining(103, wib(2026, 1, 20, 10));
+  await mkTraining(104, wib(2025, 12, 31, 23, 30)); // Desember
+  await mkTraining(105, wib(2026, 2, 1, 0, 30));    // Februari
+  for (const t of [101, 102, 104, 105]) await mkAttend(t, 2, wib(2026, 1, 1, 1));
+  const c = await login('coach', '30.0.0.1');
+  const r = await call('/api/reports/monthly?month=2026-01', { cookie: c.cookie });
+  assert.equal(r.status, 200);
+  const budi = r.data.rows.find((x) => x.username === undefined && x.id === 2);
+  assert.deepEqual([budi.attended, budi.total, budi.percent], [2, 3, 66.7]);
+  const coach = r.data.rows.find((x) => x.id === 5);
+  assert.deepEqual([coach.attended, coach.total, coach.percent], [0, 3, 0]);
+  assert.ok(!r.data.rows.some((x) => x.role === 'admin' || x.role === 'parent'));
+});
+
+test('laporan: akun baru dihitung hanya sesi setelah aktif; tanpa sesi -> persen null', async () => {
+  await db.prepare("INSERT INTO users (id,username,name,role,password_hash,active_since) VALUES (50,'baru50','Baru','member','x',?)")
+    .bind(Math.floor(Date.now() / 1000)).run();
+  const c = await login('coach', '30.0.0.2');
+  const row = (await call('/api/reports/monthly?month=2026-01', { cookie: c.cookie })).data.rows.find((x) => x.id === 50);
+  assert.deepEqual([row.attended, row.total, row.percent], [0, 0, null]);
+});
+
+test('laporan: sesi yang belum selesai tidak dihitung; bulan tanpa sesi -> null', async () => {
+  const c = await login('coach', '30.0.0.3');
+  const cur = (await call('/api/reports/monthly', { cookie: c.cookie })).data;  // bulan berjalan (WIB)
+  assert.match(cur.month, /^\d{4}-\d{2}$/);
+  assert.equal(cur.rows.find((x) => x.id === 2).total, 0); // sesi "alur penuh" masih berlangsung
+  const empty = (await call('/api/reports/monthly?month=2030-05', { cookie: c.cookie })).data.rows.find((x) => x.id === 2);
+  assert.equal(empty.percent, null);
+});
+
+test('laporan: validasi bulan dan hak akses', async () => {
+  const c = await login('coach', '30.0.0.4');
+  for (const bad of ['2026-13', '2026-1', 'abc', '2026-01-01'])
+    assert.equal((await call(`/api/reports/monthly?month=${bad}`, { cookie: c.cookie })).status, 400);
+  const m = await login('budi', '30.0.0.5');
+  assert.equal((await call('/api/reports/monthly?month=2026-01', { cookie: m.cookie })).status, 403);
+  assert.equal((await call('/api/reports/monthly?month=2026-01')).status, 401);
+  const a = await adminLogin('30.0.0.6');
+  assert.equal((await call('/api/reports/monthly?month=2026-01', { cookie: a.cookie })).status, 200);
+});
+
+test('ringkasan pribadi dan parent', async () => {
+  await db.prepare('INSERT OR IGNORE INTO parent_links VALUES (3,2)').run(); // tes setup menghapus tautan lama
+  const m = await login('budi', '30.0.0.7');
+  const s = await call('/api/summary/me?month=2026-01', { cookie: m.cookie });
+  assert.deepEqual([s.data.attended, s.data.total, s.data.percent], [2, 3, 66.7]);
+  const p = await login('ibu', '30.0.0.8');
+  const k = await call('/api/children/2/summary?month=2026-01', { cookie: p.cookie });
+  assert.equal(k.data.percent, 66.7);
+  const q = await login('ibu2', '30.0.0.9');
+  assert.equal((await call('/api/children/2/summary?month=2026-01', { cookie: q.cookie })).status, 403);
+  assert.equal((await call('/api/summary/me', { cookie: p.cookie })).status, 403); // parent bukan member
+});
+
+test('CSV: header, BOM, dan injeksi rumus dinetralkan', async () => {
+  await db.prepare(`INSERT INTO users (id,username,name,role,password_hash) VALUES (51,'rumus51','=HYPERLINK("x")','member','x')`).run();
+  const a = await adminLogin('30.0.0.10');
+  const res = await worker.fetch(new Request('https://x.test/api/reports/monthly?month=2026-01&format=csv',
+    { headers: { Cookie: a.cookie, 'CF-Connecting-IP': '30.0.0.10' } }), env);
+  assert.match(res.headers.get('content-type'), /text\/csv/);
+  assert.match(res.headers.get('content-disposition'), /laporan-2026-01\.csv/);
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  assert.deepEqual([...bytes.slice(0, 3)], [0xef, 0xbb, 0xbf], 'harus berawalan BOM UTF-8 agar Excel membaca benar');
+  const text = new TextDecoder().decode(bytes);
+  assert.ok(text.startsWith('Nama,Peran,Hadir,Total sesi,Persen'));
+  assert.ok(text.includes(`"'=HYPERLINK(""x"")"`), text);
+  assert.ok(text.includes('budi,member,2,3,66.7'), text);
+});

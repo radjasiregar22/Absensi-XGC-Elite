@@ -36,6 +36,38 @@ const hit = (db, key, windowSec) => db.prepare(`INSERT INTO login_attempts (key,
 const loginBlocked = (db, key) => limited(db, key, config.loginMaxFails, config.loginWindowSec);
 const loginFail = (db, key) => hit(db, key, config.loginWindowSec);
 
+// --- Laporan kehadiran bulanan ---
+// Aturan hitung (lihat README): persen = sesi yang dihadiri / sesi yang SUDAH SELESAI pada bulan itu
+// dan berakhir setelah orang tsb aktif. Semua sesi dihitung untuk semua orang (belum ada kelompok/kelas).
+const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+const wibMonthNow = () => new Date(Date.now() + config.tzOffsetHours * 3600_000).toISOString().slice(0, 7);
+function monthRange(month) {
+  const [y, m] = month.split('-').map(Number);
+  const off = config.tzOffsetHours * 3600;
+  return [Date.UTC(y, m - 1, 1) / 1000 - off, Date.UTC(y, m, 1) / 1000 - off];
+}
+function monthParam(url) {
+  const month = url.searchParams.get('month') ?? wibMonthNow();
+  if (!MONTH_RE.test(month)) throw new HttpError(400, 'Format bulan harus YYYY-MM');
+  return month;
+}
+async function monthlyReport(db, month, userId = null) {
+  const [from, to] = monthRange(month);
+  const counted = `t.starts_at >= ?1 AND t.starts_at < ?2 AND t.ends_at <= ?3 AND t.ends_at > u.active_since`;
+  const rows = (await db.prepare(`SELECT u.id, u.name, u.role,
+      (SELECT count(*) FROM trainings t WHERE ${counted}) AS total,
+      (SELECT count(*) FROM attendance a JOIN trainings t ON t.id=a.training_id WHERE a.user_id=u.id AND ${counted}) AS attended
+    FROM users u WHERE u.status='active' AND u.role IN ('member','coach') AND (?4 IS NULL OR u.id=?4)
+    ORDER BY u.role, u.name`).bind(from, to, nowSec(), userId).all()).results;
+  return rows.map((r) => ({ ...r, percent: r.total ? Math.round((r.attended * 1000) / r.total) / 10 : null }));
+}
+// Cegah injeksi rumus saat CSV dibuka di spreadsheet.
+const csvCell = (v) => {
+  let t = String(v ?? '');
+  if (/^[=+\-@\t\r]/.test(t)) t = "'" + t;
+  return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+};
+
 const HISTORY = `SELECT t.title, t.starts_at, a.checked_at, a.distance_m FROM attendance a
   JOIN trainings t ON t.id=a.training_id WHERE a.user_id=? ORDER BY t.starts_at DESC LIMIT 200`;
 
@@ -87,9 +119,9 @@ async function route(req, env, url, user) {
     if (typeof name !== 'string' || !name.trim() || name.trim().length > 60) throw new HttpError(400, 'Nama wajib diisi (maks. 60 karakter)');
     if (typeof password !== 'string' || password.length < 8 || password.length > 200) throw new HttpError(400, 'Password minimal 8 karakter');
     // Atomik: sisipkan hanya jika masih belum ada admin (mencegah dua permintaan serentak membuat dua admin).
-    const r = await db.prepare(`INSERT INTO users (username,name,role,password_hash)
-      SELECT ?,?,'admin',? WHERE NOT EXISTS (SELECT 1 FROM users WHERE role='admin')`)
-      .bind(uname, name.trim(), await hashPassword(password)).run().catch((e) => {
+    const r = await db.prepare(`INSERT INTO users (username,name,role,password_hash,active_since)
+      SELECT ?,?,'admin',?,? WHERE NOT EXISTS (SELECT 1 FROM users WHERE role='admin')`)
+      .bind(uname, name.trim(), await hashPassword(password), nowSec()).run().catch((e) => {
         if (String(e.message).includes('UNIQUE')) throw new HttpError(409, 'Username sudah dipakai');
         throw e;
       });
@@ -125,7 +157,7 @@ async function route(req, env, url, user) {
     const id = Number(a[1]);
     // Hanya akun pending yang bisa disetujui/ditolak; tolak = hapus.
     const r = a[2] === 'approve'
-      ? await db.prepare("UPDATE users SET status='active' WHERE id=? AND status='pending'").bind(id).run()
+      ? await db.prepare("UPDATE users SET status='active', active_since=? WHERE id=? AND status='pending'").bind(nowSec(), id).run()
       : await db.prepare("DELETE FROM users WHERE id=? AND status='pending'").bind(id).run();
     if (!r.meta.changes) throw new HttpError(404, 'Akun pending tidak ditemukan');
     return json({ ok: true });
@@ -137,8 +169,8 @@ async function route(req, env, url, user) {
     if (![username, name, password].every((s) => typeof s === 'string' && s.trim()) || !ROLES.includes(role) || password.length < 8)
       throw new HttpError(400, 'Data tidak valid (password min. 8 karakter)');
     try {
-      const r = await db.prepare('INSERT INTO users (username,name,role,password_hash) VALUES (?,?,?,?)')
-        .bind(username.trim(), name.trim(), role, await hashPassword(password)).run();
+      const r = await db.prepare('INSERT INTO users (username,name,role,password_hash,active_since) VALUES (?,?,?,?,?)')
+        .bind(username.trim(), name.trim(), role, await hashPassword(password), nowSec()).run();
       return json({ id: r.meta.last_row_id }, 201);
     } catch (e) {
       if (String(e.message).includes('UNIQUE')) throw new HttpError(409, 'Username sudah dipakai');
@@ -193,10 +225,36 @@ async function route(req, env, url, user) {
     need(user, 'member', 'coach');
     return json((await db.prepare(HISTORY).bind(user.id).all()).results);
   }
+  if (m === 'GET' && p === '/api/reports/monthly') {
+    need(user, 'admin', 'coach');
+    const month = monthParam(url);
+    const rows = await monthlyReport(db, month);
+    if (url.searchParams.get('format') === 'csv') {
+      const csv = ['Nama,Peran,Hadir,Total sesi,Persen',
+        ...rows.map((r) => [r.name, r.role, r.attended, r.total, r.percent ?? ''].map(csvCell).join(','))].join('\r\n');
+      return new Response('\ufeff' + csv, { headers: {
+        'Content-Type': 'text/csv; charset=utf-8', 'Cache-Control': 'no-store',
+        'Content-Disposition': `attachment; filename="laporan-${month}.csv"` } });
+    }
+    return json({ month, rows });
+  }
+  if (m === 'GET' && p === '/api/summary/me') {
+    need(user, 'member', 'coach');
+    const month = monthParam(url);
+    return json({ month, ...(await monthlyReport(db, month, user.id))[0] });
+  }
   if (m === 'GET' && p === '/api/children') {
     need(user, 'parent');
     return json((await db.prepare(`SELECT u.id, u.name FROM parent_links l JOIN users u ON u.id=l.member_id
       WHERE l.parent_id=?`).bind(user.id).all()).results);
+  }
+  if (m === 'GET' && (g = p.match(/^\/api\/children\/(\d+)\/summary$/))) {
+    need(user, 'parent');
+    const id = Number(g[1]);
+    if (!await db.prepare('SELECT 1 x FROM parent_links WHERE parent_id=? AND member_id=?').bind(user.id, id).first())
+      throw new HttpError(403, 'Tidak diizinkan');
+    const month = monthParam(url);
+    return json({ month, ...(await monthlyReport(db, month, id))[0] });
   }
   if (m === 'GET' && (g = p.match(/^\/api\/children\/(\d+)\/attendance$/))) {
     need(user, 'parent');

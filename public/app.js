@@ -22,6 +22,9 @@ function defaultTimes() {
   $('tEnd').value = localInput(new Date(now.getTime() + 2 * 3600 * 1000));
 }
 
+const thisMonth = () => new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 7); // bulan WIB
+const pct = (r) => (r && r.total ? `${r.attended} dari ${r.total} sesi (${r.percent}%)` : 'belum ada sesi yang selesai');
+
 let showSignup = false;
 let me, loc, qrTimer, stream, scanning = false;
 
@@ -39,7 +42,8 @@ async function init() {
   show('histBox', ['member', 'coach'].includes(me.role));
   show('parentBox', me.role === 'parent');
   if (me.role === 'parent') loadChildren();
-  if (staff) { defaultTimes(); loadTrainings(); }
+  show('reportBox', staff);
+  if (staff) { defaultTimes(); loadTrainings(); $('rMonth').value ||= thisMonth(); loadReport(); }
   if (['member', 'coach'].includes(me.role)) loadHistory();
 }
 
@@ -62,7 +66,17 @@ async function loadUsers() {
   $('lnMember').replaceChildren(...active.filter((u) => u.role === 'member').map(opt));
 }
 
+async function loadReport() {
+  const month = $('rMonth').value || thisMonth();
+  $('csvLink').href = `/api/reports/monthly?month=${encodeURIComponent(month)}&format=csv`;
+  try {
+    const { rows } = await api(`/reports/monthly?month=${encodeURIComponent(month)}`);
+    fill('report', rows.length ? rows.map((r) => li(`${r.name} (${r.role}) — ${pct(r)}`)) : [li('Belum ada anggota aktif')]);
+  } catch (e) { say(e.message); }
+}
+
 async function loadHistory() {
+  api('/summary/me').then((r) => { $('mySummary').textContent = `Bulan ini: ${pct(r)}`; }).catch(() => {});
   const rows = await api('/attendance/me');
   fill('hist', rows.map((r) => li(`${r.title} — ${fmt(r.checked_at)} (${r.distance_m} m)`)));
 }
@@ -76,6 +90,7 @@ async function loadChildren() {
     b.style.width = 'auto';
     b.onclick = async () => {
       try {
+        api(`/children/${k.id}/summary`).then((r) => { $('childSummary').textContent = `Bulan ini: ${pct(r)}`; }).catch(() => {});
         const rows = await api(`/children/${k.id}/attendance`);
         $('childTitle').hidden = false; $('childTitle').textContent = `Riwayat ${k.name}`;
         fill('childHist', rows.length ? rows.map((r) => li(`${r.title} — ${fmt(r.checked_at)}`)) : [li('Belum ada absensi')]);
@@ -165,6 +180,7 @@ $('btnSetup').onclick = async () => {
   } catch (e) { say(e.message); }
 };
 window.addEventListener('hashchange', init);
+$('rMonth').onchange = loadReport;
 $('btnLogout').onclick = async () => { stopScan(); clearInterval(qrTimer); await api('/logout', {}); init(); };
 $('btnScan').onclick = async () => {
   if (scanning) return stopScan();
