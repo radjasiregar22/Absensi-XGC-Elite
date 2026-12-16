@@ -45,5 +45,7 @@ export async function checkIn({ db, secret, user, token, lat, lng, accuracy, now
     if (String(e.message).includes('UNIQUE')) throw new HttpError(409, 'Anda sudah absen di sesi ini');
     throw e;
   }
+  // Hadir menggugurkan izin/sakit yang pernah diajukan untuk sesi ini.
+  await db.prepare('DELETE FROM absences WHERE training_id=? AND user_id=?').bind(t.id, user.id).run();
   return { training: t.title, distance_m: Math.round(dist) };
 }

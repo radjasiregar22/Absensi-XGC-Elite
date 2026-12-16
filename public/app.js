@@ -23,7 +23,10 @@ function defaultTimes() {
 }
 
 const thisMonth = () => new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 7); // bulan WIB
-const pct = (r) => (r && r.total ? `${r.attended} dari ${r.total} sesi (${r.percent}%)` : 'belum ada sesi yang selesai');
+const pct = (r) => (r && r.total
+  ? `${r.attended} hadir, ${r.izin ?? 0} izin, ${r.sakit ?? 0} sakit, ${r.alpa ?? 0} alpa dari ${r.total} sesi (${r.percent === null ? '–' : r.percent + '%'})`
+  : 'belum ada sesi yang selesai');
+const STATUS_ID = { pending: 'menunggu persetujuan', approved: 'disetujui', rejected: 'ditolak' };
 
 let groups = [];
 async function loadGroups() {
@@ -59,6 +62,8 @@ async function init() {
   show('histBox', ['member', 'coach'].includes(me.role));
   show('parentBox', me.role === 'parent');
   if (me.role === 'parent') loadChildren();
+  show('absBox', true); show('absPendingBox', staff);
+  loadAbsence(); if (staff) loadAbsPending();
   show('reportBox', staff); show('classBox', me.role === 'admin');
   if (staff) { defaultTimes(); loadTrainings(); $('rMonth').value ||= thisMonth(); loadReport(); }
   if (['member', 'coach'].includes(me.role)) loadHistory();
@@ -100,6 +105,68 @@ async function loadReport() {
   try {
     const { rows } = await api(`/reports/monthly?${q}`);
     fill('report', rows.length ? rows.map((r) => li(`${r.name} (${r.role}${r.groups ? ', ' + r.groups : ''}) — ${pct(r)}`)) : [li('Belum ada anggota aktif')]);
+  } catch (e) { say(e.message); }
+}
+
+// ---- Izin / sakit ----
+let absOptions = [];
+async function loadAbsence() {
+  const who = $('aWho');
+  const staff = ['admin', 'coach'].includes(me.role);
+  show('aWhoWrap', me.role !== 'member');
+  $('btnAbs').textContent = staff ? 'Catat' : 'Ajukan';
+  $('aHint').textContent = staff
+    ? 'Dicatat langsung disetujui, kecuali untuk diri sendiri. Izin/sakit yang disetujui tidak mengurangi persentase.'
+    : 'Menunggu persetujuan coach/admin. Yang disetujui tidak mengurangi persentase. Bisa diajukan sampai 7 hari setelah sesi.';
+  try {
+    let people = [];
+    if (me.role === 'member') people = [{ id: me.id, name: me.name }];
+    else if (me.role === 'parent') people = await api('/children');
+    else people = (await api('/members')).map((u) => ({ id: u.id, name: `${u.name} (${u.role}${u.groups ? ', ' + u.groups : ''})` }));
+    const keep = who.value;
+    who.replaceChildren(...people.map((u) => Object.assign(document.createElement('option'), { value: u.id, textContent: u.name })));
+    if (keep && people.some((u) => String(u.id) === keep)) who.value = keep;
+  } catch (e) { say(e.message); }
+  loadAbsSessions();
+}
+async function loadAbsSessions() {
+  const uid = $('aWho').value;
+  if (!uid) { fill('aSession', []); fill('aList', [li('Belum ada anggota')]); return; }
+  try {
+    const { sessions } = await api(`/absence-options?user_id=${encodeURIComponent(uid)}`);
+    absOptions = sessions;
+    const open = sessions.filter((x) => !x.attended);
+    $('aSession').replaceChildren(...open.map((x) => Object.assign(document.createElement('option'), {
+      value: x.id, textContent: `${x.title}${x.groups ? ' [' + x.groups + ']' : ''} — ${fmt(x.starts_at)}${x.absence_status ? ' (' + x.absence_kind + ', ' + STATUS_ID[x.absence_status] + ')' : ''}`,
+    })));
+    const rows = sessions.filter((x) => x.absence_id);
+    fill('aList', rows.length ? rows.map((x) => {
+      const item = li(`${x.title} — ${fmt(x.starts_at)}: ${x.absence_kind}, ${STATUS_ID[x.absence_status]}${x.absence_note ? ' ("' + x.absence_note + '")' : ''} `);
+      // Setelah disetujui, hanya staf yang boleh membatalkan (server juga menegakkan ini).
+      if (x.absence_status !== 'approved' || ['admin', 'coach'].includes(me.role)) {
+        const b = Object.assign(document.createElement('button'), { textContent: 'Batalkan' });
+        b.style.width = 'auto';
+        b.onclick = async () => { try { await api(`/absences/${x.absence_id}/cancel`, {}); loadAbsSessions(); loadAbsPending(); } catch (e) { say(e.message); } };
+        item.append(b);
+      }
+      return item;
+    }) : [li('Belum ada')]);
+  } catch (e) { say(e.message); }
+}
+async function loadAbsPending() {
+  if (!['admin', 'coach'].includes(me?.role)) return;
+  try {
+    const rows = await api('/absences/pending');
+    fill('absPending', rows.length ? rows.map((r) => {
+      const item = li(`${r.user_name} (${r.user_role}${r.groups ? ', ' + r.groups : ''}) — ${r.kind} di ${r.title}, ${fmt(r.starts_at)}${r.note ? ': "' + r.note + '"' : ''} `);
+      for (const [label, decision] of [['Setujui', 'approve'], ['Tolak', 'reject']]) {
+        const b = Object.assign(document.createElement('button'), { textContent: label });
+        b.style.width = 'auto'; b.style.marginLeft = '.3rem';
+        b.onclick = async () => { try { await api(`/absences/${r.id}/decide`, { decision }); loadAbsPending(); loadAbsSessions(); } catch (e) { say(e.message); } };
+        item.append(b);
+      }
+      return item;
+    }) : [li('Tidak ada')]);
   } catch (e) { say(e.message); }
 }
 
@@ -208,6 +275,16 @@ $('btnSetup').onclick = async () => {
   } catch (e) { say(e.message); }
 };
 window.addEventListener('hashchange', init);
+$('aWho').onchange = loadAbsSessions;
+$('btnAbs').onclick = async () => {
+  try {
+    if (!$('aSession').value) throw new Error('Tidak ada sesi yang bisa dipilih');
+    const r = await api('/absences', { training_id: Number($('aSession').value), kind: $('aKind').value, note: $('aNote').value, user_id: Number($('aWho').value) });
+    $('aNote').value = '';
+    say(r.status === 'approved' ? 'Tercatat dan disetujui' : 'Diajukan, menunggu persetujuan', true);
+    loadAbsSessions(); loadAbsPending();
+  } catch (e) { say(e.message); }
+};
 $('rMonth').onchange = loadReport;
 $('rGroup').onchange = loadReport;
 $('kUser').onchange = showUserGroups;

@@ -29,6 +29,16 @@ Ada 13 kelas tetap: Kelas Akademi, KU8, KU9, KU10, KU11, KU12, KU13, KU14, KU15,
 - **Absen:** member hanya bisa absen di sesi yang menarget salah satu kelasnya, atau sesi tanpa kelas. Coach dan admin tidak dibatasi.
 - **Konsekuensi:** member tanpa kelas hanya bisa absen di sesi "semua kelas". Setelah fitur ini aktif, tetapkan kelas semua anggota lama sebelum membuat sesi berkelas.
 
+## Izin dan sakit
+- **Pengajuan:** member mengajukan untuk dirinya, parent untuk anak yang tertaut, coach untuk dirinya. Pilih sesi, jenis (izin/sakit), dan alasan (opsional, maks. 200 karakter). Status awal **menunggu persetujuan**.
+- **Pencatatan langsung:** coach/admin mencatat untuk orang lain (mis. kabar dari orang tua lewat WhatsApp) dan langsung **disetujui**.
+- **Persetujuan:** admin boleh memutuskan semua pengajuan; coach hanya pengajuan **member** (bukan miliknya sendiri atau coach lain). Pengajuan coach hanya diputuskan admin.
+- **Batas waktu:** sesi harus untuk kelas orang tersebut, dan bisa diajukan sampai **7 hari setelah sesi selesai** (laporan terlambat diperbolehkan).
+- **Setelah disetujui:** pemohon tidak bisa mengubah atau membatalkan sendiri; hanya coach/admin yang berwenang.
+- **Hadir menang:** bila orang tersebut akhirnya absen (scan QR) di sesi itu, izin/sakitnya otomatis dihapus; sesi yang sudah tercatat hadir tidak bisa diajukan izin.
+- **Dampak pada persen:** izin/sakit yang **disetujui** dikeluarkan dari penyebut, jadi tidak mengurangi persen. Pengajuan yang masih menunggu atau ditolak dihitung **alpa** (tidak hadir tanpa keterangan). Laporan menampilkan hadir, izin, sakit, alpa, dan total sesi.
+- **Kebijakan bisa dibalik:** bila klub ingin izin/sakit tetap dihitung tidak hadir (hanya ditampilkan terpisah), ubah `excusedCountsAsAbsent` di `src/config.js` menjadi `true`. Ini **asumsi saya**; mohon dikonfirmasi dengan aturan klub.
+
 ## Laporan kehadiran bulanan
 Admin dan coach: bagian "Laporan kehadiran bulanan" (pilih bulan, unduh CSV). Member melihat ringkasan bulan ini
 di riwayatnya; parent melihat ringkasan tiap anak. Aturan hitung:
@@ -37,12 +47,11 @@ di riwayatnya; parent melihat ringkasan tiap anak. Aturan hitung:
 - Hanya sesi yang berakhir **setelah akun aktif** yang dihitung (waktu akun dibuat admin, atau disetujui admin untuk sign up). Pendaftar yang baru bergabung tengah bulan tidak dirugikan.
 - **Penyebut mengikuti kelas:** sebuah sesi dihitung untuk seseorang bila sesi itu tidak menarget kelas mana pun, atau kelasnya beririsan dengan kelas orang tersebut. Kehadiran di sesi kelas lain tidak ikut dihitung (persen tidak bisa melebihi 100%).
 - Laporan bisa difilter per kelas, dan CSV memuat kolom Kelas.
-- Belum ada status izin/sakit atau pembatalan sesi; semuanya dihitung sebagai tidak hadir.
 - Batas bulan memakai WIB (UTC+7). Bulan tanpa sesi selesai ditampilkan "belum ada sesi", bukan 0%.
 - CSV diawali BOM UTF-8 (agar Excel membaca benar) dan sel yang berawalan `=`, `+`, `-`, `@` dinetralkan.
 
 ## Belum ada (disengaja atau sisa pekerjaan)
-- Status izin/sakit dan pembatalan sesi (memengaruhi penyebut persen); semuanya masih dihitung tidak hadir.
+- Pembatalan sesi (sesi yang batal tetap dihitung; belum bisa dikeluarkan dari penyebut). Izin/sakit tidak punya lampiran (mis. surat dokter) maupun notifikasi.
 - Daftar kelas tetap (tidak bisa diubah dari aplikasi); mengubahnya butuh migrasi database.
 - Anak yang pindah kelas di tengah bulan: penyebut memakai kelas saat laporan dibuka, bukan riwayat kelas.
 - Reset password, ubah/hapus pengguna dan sesi.
