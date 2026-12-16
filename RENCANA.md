@@ -15,16 +15,13 @@ member, parents, dan coaches. Tidak perlu instal aplikasi.
 3. **Pencatatan otomatis** — setiap absen tersimpan (siapa, sesi, waktu, koordinat) sehingga admin tidak mencatat manual.
 
 ## Sengaja belum dibuat, beserta alasannya
-**Output absensi per bulan dalam bentuk persentase.**
+**Pengelompokan kelas, status izin/sakit, dan pembatalan sesi.** Ketiganya menentukan *penyebut* persentase
+kehadiran; aturan klub belum diputuskan, jadi belum dibuat.
 
-Alasan (usulan; mohon dikonfirmasi atau dikoreksi):
-- Persentase butuh *penyebut* yang jelas (jumlah sesi yang wajib dihadiri tiap member).
-  Aturan izin/sakit, libur, sesi dibatalkan, dan member pindah kelas belum diputuskan.
-- Persentase dari data yang masih sedikit/belum bersih bisa menyesatkan dan memicu
-  keputusan yang keliru (mis. penilaian member atau coach).
-- Prioritas awal adalah memastikan absen masuk dengan benar. Data mentah tetap
-  tersimpan, jadi laporan bisa ditambahkan nanti tanpa kehilangan riwayat.
-- Cukup satu bulan data nyata dulu untuk menguji aturan hitungnya.
+**Laporan persentase bulanan** awalnya ditunda karena penyebutnya belum jelas. Sekarang dibuat dengan aturan
+paling sederhana dan transparan (lihat README, bagian "Laporan kehadiran bulanan"), dengan angka mentah
+"hadir X dari Y sesi" selalu ditampilkan di samping persen. Persen sebaiknya dibaca sebagai indikasi, bukan
+dasar keputusan, sampai pengelompokan kelas ada.
 
 ## Batasan dan risiko (perlu diverifikasi saat membangun)
 - Akses lokasi di browser umumnya mewajibkan **HTTPS** dan izin dari pengguna.

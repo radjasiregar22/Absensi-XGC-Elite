@@ -75,6 +75,16 @@
     <ul id="present"></ul>
   </section>
 
+  <section id="reportBox" hidden>
+    <h2>Laporan kehadiran bulanan</h2>
+    <label for="rMonth">Bulan</label>
+    <input id="rMonth" type="month">
+    <ul id="report"></ul>
+    <a id="csvLink" href="#" download>Unduh CSV</a>
+    <br><small>Persen = sesi yang dihadiri ÷ sesi yang sudah selesai pada bulan itu, dihitung sejak akun aktif.
+    Belum ada pengelompokan kelas, jadi semua sesi dihitung untuk semua orang. Bulan mengikuti waktu WIB.</small>
+  </section>
+
   <section id="approvalBox" hidden>
     <h2>Menunggu persetujuan</h2>
     <ul id="pending"></ul>
@@ -99,11 +109,13 @@
     <h2>Anak saya</h2>
     <ul id="children"></ul>
     <h3 id="childTitle" hidden></h3>
+    <p id="childSummary"></p>
     <ul id="childHist"></ul>
   </section>
 
   <section id="histBox" hidden>
     <h2>Riwayat absen</h2>
+    <p id="mySummary"></p>
     <ul id="hist"></ul>
   </section>
 </div>

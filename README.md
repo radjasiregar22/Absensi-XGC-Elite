@@ -20,8 +20,19 @@ npm test
    jarak ≤ radius, belum absen. Semua pemeriksaan dilakukan di server.
 5. Riwayat absen per orang; coach/admin melihat daftar hadir per sesi.
 
+## Laporan kehadiran bulanan
+Admin dan coach: bagian "Laporan kehadiran bulanan" (pilih bulan, unduh CSV). Member melihat ringkasan bulan ini
+di riwayatnya; parent melihat ringkasan tiap anak. Aturan hitung:
+
+- **Persen = sesi yang dihadiri ÷ sesi yang sudah selesai pada bulan itu**, dibulatkan 1 desimal. Sesi yang masih berlangsung belum dihitung.
+- Hanya sesi yang berakhir **setelah akun aktif** yang dihitung (waktu akun dibuat admin, atau disetujui admin untuk sign up). Pendaftar yang baru bergabung tengah bulan tidak dirugikan.
+- **Semua sesi dihitung untuk semua orang**: belum ada pengelompokan kelas (mis. KU13 vs KU14). Bila klub punya beberapa kelas, persen akan terlalu rendah untuk anggota yang tidak diwajibkan ikut sesi kelas lain. Ini keterbatasan terbesar saat ini.
+- Belum ada status izin/sakit atau pembatalan sesi; semuanya dihitung sebagai tidak hadir.
+- Batas bulan memakai WIB (UTC+7). Bulan tanpa sesi selesai ditampilkan "belum ada sesi", bukan 0%.
+- CSV diawali BOM UTF-8 (agar Excel membaca benar) dan sel yang berawalan `=`, `+`, `-`, `@` dinetralkan.
+
 ## Belum ada (disengaja atau sisa pekerjaan)
-- **Persentase kehadiran bulanan**: sengaja ditunda (alasan di RENCANA.md). Data mentah sudah tersimpan.
+- Pengelompokan kelas, status izin/sakit, dan pembatalan sesi (memengaruhi penyebut persen).
 - Reset password, ubah/hapus pengguna dan sesi.
 - Sign up belum punya verifikasi email atau CAPTCHA (mis. Cloudflare Turnstile); persetujuan admin adalah satu-satunya penjaga.
 - Pembatas login: 5 gagal per IP+username → blokir 15 menit (disimpan di D1).
