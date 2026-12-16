@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Absensi XGC Elite</title>
+<style>
+  body{font-family:system-ui,sans-serif;max-width:480px;margin:0 auto;padding:1rem;line-height:1.4}
+  section{border:1px solid #ccc;border-radius:8px;padding:.75rem;margin:.75rem 0}
+  input,select,button{font:inherit;padding:.5rem;margin:.2rem 0;width:100%;box-sizing:border-box}
+  button{cursor:pointer}
+  video{width:100%;border-radius:8px;background:#000}
+  #qr svg{width:100%;height:auto}
+  #msg{font-weight:600}.err{color:#b00020}.ok{color:#0a7d2c}
+  li{margin:.25rem 0}
+</style>
+</head>
+<body>
+<h1>Absensi XGC Elite</h1>
+<p id="msg" role="status"></p>
+
+<section id="login" hidden>
+  <h2>Masuk</h2>
+  <input id="u" placeholder="Username" autocomplete="username">
+  <input id="p" type="password" placeholder="Password" autocomplete="current-password">
+  <button id="btnLogin">Masuk</button>
+</section>
+
+<div id="app" hidden>
+  <p>Halo, <b id="who"></b> (<span id="role"></span>) <button id="btnLogout" style="width:auto">Keluar</button></p>
+
+  <section id="scanBox" hidden>
+    <h2>Scan QR untuk absen</h2>
+    <video id="cam" playsinline muted></video>
+    <button id="btnScan">Mulai scan</button>
+  </section>
+
+  <section id="coachBox" hidden>
+    <h2>Sesi latihan</h2>
+    <input id="tTitle" placeholder="Judul sesi">
+    <input id="tStart" type="datetime-local">
+    <input id="tEnd" type="datetime-local">
+    <button id="btnLoc">Pakai lokasi saya sebagai titik latihan</button>
+    <small id="locInfo">Lokasi belum dipilih (radius 200 m)</small>
+    <button id="btnCreate">Buat sesi</button>
+    <ul id="trainings"></ul>
+    <div id="qr"></div>
+    <ul id="present"></ul>
+  </section>
+
+  <section id="adminBox" hidden>
+    <h2>Tambah pengguna</h2>
+    <input id="nUser" placeholder="Username">
+    <input id="nName" placeholder="Nama">
+    <select id="nRole"><option>member</option><option>parent</option><option>coach</option><option>admin</option></select>
+    <input id="nPass" type="password" placeholder="Password (min. 8)">
+    <button id="btnUser">Tambah</button>
+  </section>
+
+  <section id="parentBox" hidden>
+    <h2>Anak saya</h2>
+    <ul id="children"></ul>
+    <h3 id="childTitle" hidden></h3>
+    <ul id="childHist"></ul>
+  </section>
+
+  <section id="histBox" hidden>
+    <h2>Riwayat absen</h2>
+    <ul id="hist"></ul>
+  </section>
+</div>
+<script src="vendor/jsQR.js"></script>
+<script src="app.js" type="module"></script>
+</body>
+</html>
