@@ -1,0 +1,18 @@
+{
+  "name": "absensi-xgc-elite",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-01-01",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "absensi-xgc-elite",
+      "database_id": "eae6b778-ddae-400f-a713-3f9d62594f1f",
+      "migrations_dir": "migrations"
+    }
+  ]
+}

@@ -1,0 +1,160 @@
+import QRCode from 'qrcode';
+import { config } from './config.js';
+import { checkPassword, hashPassword, DUMMY_HASH, randomId } from './crypto.js';
+import { makeToken } from './qrtoken.js';
+import { checkIn, HttpError } from './checkin.js';
+import { validCoord } from './geo.js';
+
+const ROLES = ['admin', 'coach', 'member', 'parent'];
+const json = (data, status = 200, headers = {}) =>
+  new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...headers } });
+const cookieOf = (req, name) =>
+  req.headers.get('Cookie')?.split(';').map((c) => c.trim().split('=')).find((p) => p[0] === name)?.[1];
+const nowSec = () => Math.floor(Date.now() / 1000);
+
+async function currentUser(env, req) {
+  const sid = cookieOf(req, 'sid');
+  if (!sid) return null;
+  return env.DB.prepare(`SELECT u.id, u.username, u.name, u.role FROM login_sessions s
+    JOIN users u ON u.id = s.user_id WHERE s.id=? AND s.expires_at > ?`).bind(sid, nowSec()).first();
+}
+function need(user, ...roles) {
+  if (!user) throw new HttpError(401, 'Belum login');
+  if (!roles.includes(user.role)) throw new HttpError(403, 'Tidak diizinkan');
+}
+
+// --- Pembatas login (tersimpan di D1, jadi berlaku lintas isolate Workers) ---
+async function loginBlocked(db, key) {
+  const e = await db.prepare('SELECT fails, first_at FROM login_attempts WHERE key=?').bind(key).first();
+  if (!e) return false;
+  if (nowSec() - e.first_at > config.loginWindowSec) { await db.prepare('DELETE FROM login_attempts WHERE key=?').bind(key).run(); return false; }
+  return e.fails >= config.loginMaxFails;
+}
+const loginFail = (db, key) => db.prepare(`INSERT INTO login_attempts (key,fails,first_at) VALUES (?,1,?)
+  ON CONFLICT(key) DO UPDATE SET fails = CASE WHEN ?2 - first_at > ?3 THEN 1 ELSE fails + 1 END,
+  first_at = CASE WHEN ?2 - first_at > ?3 THEN ?2 ELSE first_at END`).bind(key, nowSec(), config.loginWindowSec).run();
+
+const HISTORY = `SELECT t.title, t.starts_at, a.checked_at, a.distance_m FROM attendance a
+  JOIN trainings t ON t.id=a.training_id WHERE a.user_id=? ORDER BY t.starts_at DESC LIMIT 200`;
+
+async function route(req, env, url, user) {
+  const { pathname: p } = url;
+  const m = req.method;
+  const body = m === 'POST' ? await req.json().catch(() => ({})) : {};
+  const db = env.DB;
+
+  if (m === 'POST' && p === '/api/login') {
+    const { username, password } = body;
+    if (typeof username !== 'string' || typeof password !== 'string') throw new HttpError(400, 'Username dan password wajib diisi');
+    const ip = req.headers.get('CF-Connecting-IP') ?? 'unknown';
+    const key = `${ip}|${username.toLowerCase()}`;
+    if (await loginBlocked(db, key)) throw new HttpError(429, 'Terlalu banyak percobaan. Coba lagi 15 menit lagi.');
+    const u = await db.prepare('SELECT * FROM users WHERE username=?').bind(username).first();
+    // Bila user tidak ada, tetap hitung hash agar waktu respons tidak membocorkan keberadaan user.
+    const ok = (await checkPassword(password, u ? u.password_hash : DUMMY_HASH)) && !!u;
+    if (!ok) { await loginFail(db, key); throw new HttpError(401, 'Username atau password salah'); }
+    await db.prepare('DELETE FROM login_attempts WHERE key=?').bind(key).run();
+    const sid = randomId();
+    await db.prepare('INSERT INTO login_sessions VALUES (?,?,?)').bind(sid, u.id, nowSec() + config.sessionTtlSec).run();
+    // Workers selalu lewat HTTPS, jadi cookie boleh Secure. (Localhost dikecualikan browser.)
+    return json({ id: u.id, name: u.name, role: u.role }, 200,
+      { 'Set-Cookie': `sid=${sid}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${config.sessionTtlSec}` });
+  }
+  if (m === 'POST' && p === '/api/logout') {
+    const sid = cookieOf(req, 'sid');
+    if (sid) await db.prepare('DELETE FROM login_sessions WHERE id=?').bind(sid).run();
+    return json({ ok: true }, 200, { 'Set-Cookie': 'sid=; HttpOnly; Secure; Path=/; Max-Age=0' });
+  }
+  if (m === 'GET' && p === '/api/me') { need(user, ...ROLES); return json(user); }
+
+  if (m === 'POST' && p === '/api/users') {
+    need(user, 'admin');
+    const { username, name, role, password } = body;
+    if (![username, name, password].every((s) => typeof s === 'string' && s.trim()) || !ROLES.includes(role) || password.length < 8)
+      throw new HttpError(400, 'Data tidak valid (password min. 8 karakter)');
+    try {
+      const r = await db.prepare('INSERT INTO users (username,name,role,password_hash) VALUES (?,?,?,?)')
+        .bind(username.trim(), name.trim(), role, await hashPassword(password)).run();
+      return json({ id: r.meta.last_row_id }, 201);
+    } catch (e) {
+      if (String(e.message).includes('UNIQUE')) throw new HttpError(409, 'Username sudah dipakai');
+      throw e;
+    }
+  }
+  if (m === 'POST' && p === '/api/parent-links') {
+    need(user, 'admin');
+    const { parent_id, member_id } = body;
+    const r = await db.prepare('SELECT (SELECT role FROM users WHERE id=?) p, (SELECT role FROM users WHERE id=?) m')
+      .bind(parent_id ?? null, member_id ?? null).first();
+    if (r.p !== 'parent' || r.m !== 'member') throw new HttpError(400, 'Pasangan parent/member tidak valid');
+    await db.prepare('INSERT OR IGNORE INTO parent_links VALUES (?,?)').bind(parent_id, member_id).run();
+    return json({ ok: true }, 201);
+  }
+
+  if (m === 'POST' && p === '/api/trainings') {
+    need(user, 'admin', 'coach');
+    const { title, lat, lng, radius_m = config.maxRadiusM, starts_at, ends_at } = body;
+    if (typeof title !== 'string' || !title.trim() || !validCoord(lat, lng) ||
+        !Number.isInteger(radius_m) || radius_m < 1 || radius_m > config.maxRadiusM ||
+        !Number.isInteger(starts_at) || !Number.isInteger(ends_at) || ends_at <= starts_at)
+      throw new HttpError(400, `Data tidak valid (radius 1–${config.maxRadiusM} m, waktu epoch detik)`);
+    const r = await db.prepare(`INSERT INTO trainings (title,lat,lng,radius_m,starts_at,ends_at,created_by)
+      VALUES (?,?,?,?,?,?,?)`).bind(title.trim(), lat, lng, radius_m, starts_at, ends_at, user.id).run();
+    return json({ id: r.meta.last_row_id }, 201);
+  }
+  if (m === 'GET' && p === '/api/trainings') {
+    need(user, 'admin', 'coach', 'member');
+    return json((await db.prepare('SELECT * FROM trainings ORDER BY starts_at DESC LIMIT 100').all()).results);
+  }
+  let g;
+  if (m === 'GET' && (g = p.match(/^\/api\/trainings\/(\d+)\/qr$/))) {
+    need(user, 'admin', 'coach');
+    const t = await db.prepare('SELECT id FROM trainings WHERE id=?').bind(Number(g[1])).first();
+    if (!t) throw new HttpError(404, 'Tidak ditemukan');
+    const svg = await QRCode.toString(await makeToken(env.QR_SECRET, t.id), { type: 'svg', margin: 1 });
+    return json({ svg, refresh_sec: config.qrWindowSec / 2 });
+  }
+  if (m === 'GET' && (g = p.match(/^\/api\/trainings\/(\d+)\/attendance$/))) {
+    need(user, 'admin', 'coach');
+    return json((await db.prepare(`SELECT u.name, u.role, a.checked_at, a.distance_m FROM attendance a
+      JOIN users u ON u.id=a.user_id WHERE a.training_id=? ORDER BY a.checked_at`).bind(Number(g[1])).all()).results);
+  }
+
+  if (m === 'POST' && p === '/api/checkin') {
+    need(user, 'member', 'coach');
+    const { token, lat, lng, accuracy } = body;
+    return json(await checkIn({ db, secret: env.QR_SECRET, user, token, lat, lng, accuracy }));
+  }
+  if (m === 'GET' && p === '/api/attendance/me') {
+    need(user, 'member', 'coach');
+    return json((await db.prepare(HISTORY).bind(user.id).all()).results);
+  }
+  if (m === 'GET' && p === '/api/children') {
+    need(user, 'parent');
+    return json((await db.prepare(`SELECT u.id, u.name FROM parent_links l JOIN users u ON u.id=l.member_id
+      WHERE l.parent_id=?`).bind(user.id).all()).results);
+  }
+  if (m === 'GET' && (g = p.match(/^\/api\/children\/(\d+)\/attendance$/))) {
+    need(user, 'parent');
+    const id = Number(g[1]);
+    if (!await db.prepare('SELECT 1 x FROM parent_links WHERE parent_id=? AND member_id=?').bind(user.id, id).first())
+      throw new HttpError(403, 'Tidak diizinkan');
+    return json((await db.prepare(HISTORY).bind(id).all()).results);
+  }
+  throw new HttpError(404, 'Tidak ditemukan');
+}
+
+export default {
+  async fetch(req, env) {
+    const url = new URL(req.url);
+    if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(req); // berkas statis di /public
+    try {
+      if (!env.QR_SECRET) throw new Error('QR_SECRET belum di-set');
+      return await route(req, env, url, await currentUser(env, req));
+    } catch (e) {
+      if (e instanceof HttpError) return json({ error: e.message }, e.status);
+      console.error(e);
+      return json({ error: 'Kesalahan server' }, 500);
+    }
+  },
+};

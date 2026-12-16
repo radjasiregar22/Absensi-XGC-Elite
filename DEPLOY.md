@@ -1,26 +1,44 @@
-# Deploy dengan HTTPS
+# Deploy di Cloudflare (Workers + D1) — HTTPS otomatis
 
-Kamera (scan QR) dan GPS di browser HP hanya jalan di **HTTPS**. Aplikasi ini butuh server Node
-yang terus hidup dan penyimpanan file (SQLite), jadi bukan hosting statis.
+Aplikasi berjalan sebagai Cloudflare Worker, data di D1, halaman di Workers Assets.
+Alamat `https://absensi-xgc-elite.<akun>.workers.dev` otomatis HTTPS, jadi kamera dan GPS HP berfungsi.
+Database D1 `absensi-xgc-elite` sudah dibuat dan ID-nya sudah ada di `wrangler.jsonc`.
 
-## Opsi A — VPS + domain (HTTPS otomatis lewat Caddy)
-Syarat: VPS dengan Docker + Docker Compose, domain yang A-record-nya ke IP VPS, port 80/443 terbuka.
+Jalankan **sekali** di komputer yang punya Node.js >= 22.13 (bukan di HP):
+
 ```bash
-git clone <repo> && cd Absensi-XGC-Elite
-printf 'DOMAIN=absen.contoh.com\nQR_SECRET=%s\n' "$(openssl rand -hex 32)" > .env
-docker compose up -d --build
-docker compose exec -e ADMIN_PASSWORD='isi-password-kuat' app node src/seed.js
+git clone https://github.com/radjasiregar22/Absensi-XGC-Elite && cd Absensi-XGC-Elite
+git checkout claude/modest-ptolemy-meyjy3
+npm install
+npx wrangler login
 ```
-Buka `https://absen.contoh.com` di HP. Sertifikat diurus Caddy (Let's Encrypt).
+```bash
+npx wrangler d1 migrations apply absensi-xgc-elite --remote
+```
+```bash
+npx wrangler secret put QR_SECRET
+```
+Isi dengan teks acak panjang (mis. keluaran `openssl rand -hex 32`). Jangan dibagikan.
+```bash
+npx wrangler deploy
+```
+Buat akun admin pertama (ganti passwordnya):
+```bash
+ADMIN_PASSWORD='isi-password-kuat' node scripts/admin-sql.mjs > admin.sql
+npx wrangler d1 execute absensi-xgc-elite --remote --file admin.sql
+rm admin.sql
+```
+Login dengan username `admin`.
 
-## Opsi B — platform PaaS (HTTPS disediakan platform)
-Pakai `Dockerfile` di repo ini di platform yang mendukung container + disk persisten
-(misalnya Fly.io atau Render; saya belum menguji keduanya, cek dokumentasi terbaru masing-masing).
-Env wajib: `NODE_ENV=production` (sudah di Dockerfile), `QR_SECRET` (acak, panjang), `TRUST_PROXY=1`.
-Pasang disk persisten di `/data` — **tanpa itu database hilang tiap redeploy**.
-Lalu jalankan `node src/seed.js` sekali dengan `ADMIN_PASSWORD` untuk membuat admin.
+## Uji lokal
+```bash
+printf 'QR_SECRET=tes-lokal\n' > .dev.vars
+npx wrangler d1 migrations apply absensi-xgc-elite --local
+npm run dev
+```
 
 ## Catatan
-- Cadangkan file `/data/absensi.db` secara berkala.
-- Jalankan hanya **satu** instance (pembatas login ada di memori, SQLite satu file).
-- Untuk uji cepat di HP tanpa deploy, tunnel HTTPS (mis. Cloudflare Tunnel) ke `localhost:3000` bisa dipakai.
+- Secret `QR_SECRET` tidak boleh ada di repo. Mengganti nilainya membuat semua QR lama tak valid (aman).
+- Cadangan data: `npx wrangler d1 export absensi-xgc-elite --remote --output backup.sql`.
+- Batasan PBKDF2 di Workers (maks. 100.000 iterasi) dipakai untuk hash password; ini lebih lemah daripada scrypt/argon2, jadi gunakan password kuat.
+- Batas free plan Cloudflare berubah dari waktu ke waktu; cek halaman harga D1/Workers terbaru.
