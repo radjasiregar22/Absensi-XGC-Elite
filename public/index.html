@@ -13,6 +13,8 @@
   #qr svg{width:100%;height:auto}
   #msg{font-weight:600}.err{color:#b00020}.ok{color:#0a7d2c}
   li{margin:.25rem 0}
+  .chk{display:inline-flex;align-items:center;gap:.3rem;margin:.2rem .8rem .2rem 0;font-weight:400}
+  .chk input{width:auto;margin:0}
   label{display:block;margin-top:.4rem;font-size:.9rem;font-weight:600}
   input[type=datetime-local]{display:block;width:100%;max-width:100%;min-width:0;min-height:2.6rem;-webkit-appearance:none;appearance:none}
 </style>
@@ -45,6 +47,10 @@
   <input id="sUser" placeholder="Username (huruf kecil/angka)" autocomplete="username" autocapitalize="none">
   <input id="sPass" type="password" placeholder="Password (min. 8)" autocomplete="new-password">
   <select id="sRole"><option value="member">Member</option><option value="parent">Orang tua (parent)</option></select>
+  <div id="sGroupWrap">
+    <label for="sGroup">Kelas</label>
+    <select id="sGroup"></select>
+  </div>
   <button id="btnSignup">Daftar</button>
   <small>Akun aktif setelah disetujui admin.</small>
   <p><a href="#" id="toLogin">Sudah punya akun? Masuk</a></p>
@@ -62,6 +68,8 @@
   <section id="coachBox" hidden>
     <h2>Sesi latihan</h2>
     <input id="tTitle" placeholder="Judul sesi">
+    <label>Kelas (kosongkan = untuk semua kelas)</label>
+    <div id="tGroups"></div>
     <label for="tStart">Mulai</label>
     <input id="tStart" type="datetime-local">
     <label for="tEnd">Selesai</label>
@@ -79,10 +87,22 @@
     <h2>Laporan kehadiran bulanan</h2>
     <label for="rMonth">Bulan</label>
     <input id="rMonth" type="month">
+    <label for="rGroup">Kelas</label>
+    <select id="rGroup"><option value="">Semua kelas</option></select>
     <ul id="report"></ul>
     <a id="csvLink" href="#" download>Unduh CSV</a>
     <br><small>Persen = sesi yang dihadiri ÷ sesi yang sudah selesai pada bulan itu, dihitung sejak akun aktif.
     Belum ada pengelompokan kelas, jadi semua sesi dihitung untuk semua orang. Bulan mengikuti waktu WIB.</small>
+  </section>
+
+  <section id="classBox" hidden>
+    <h2>Kelas anggota</h2>
+    <label for="kUser">Member atau coach</label>
+    <select id="kUser"></select>
+    <div id="kGroups"></div>
+    <button id="btnGroups">Simpan kelas</button>
+    <small>Member hanya bisa absen di sesi kelasnya, dan penyebut persentase mengikuti kelas.
+    Member tanpa kelas hanya dihitung untuk sesi "semua kelas".</small>
   </section>
 
   <section id="approvalBox" hidden>

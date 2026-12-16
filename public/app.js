@@ -25,10 +25,27 @@ function defaultTimes() {
 const thisMonth = () => new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 7); // bulan WIB
 const pct = (r) => (r && r.total ? `${r.attended} dari ${r.total} sesi (${r.percent}%)` : 'belum ada sesi yang selesai');
 
+let groups = [];
+async function loadGroups() {
+  if (groups.length) return;
+  try { groups = await api('/groups'); } catch { return; }
+  const opt = (g) => Object.assign(document.createElement('option'), { value: g.id, textContent: g.name });
+  $('sGroup').replaceChildren(...groups.map(opt));
+  $('rGroup').append(...groups.map(opt));
+  for (const id of ['tGroups', 'kGroups']) $(id).replaceChildren(...groups.map((g) => {
+    const l = Object.assign(document.createElement('label'), { className: 'chk' });
+    const c = Object.assign(document.createElement('input'), { type: 'checkbox', value: g.id });
+    l.append(c, g.name); return l;
+  }));
+}
+const checkedIds = (id) => [...$(id).querySelectorAll('input:checked')].map((c) => Number(c.value));
+const setChecked = (id, ids) => $(id).querySelectorAll('input').forEach((c) => { c.checked = ids.includes(Number(c.value)); });
+
 let showSignup = false;
 let me, loc, qrTimer, stream, scanning = false;
 
 async function init() {
+  loadGroups();
   try { me = await api('/me'); } catch { me = null; }
   const setup = location.hash === '#setup';
   show('setup', !me && setup);
@@ -42,7 +59,7 @@ async function init() {
   show('histBox', ['member', 'coach'].includes(me.role));
   show('parentBox', me.role === 'parent');
   if (me.role === 'parent') loadChildren();
-  show('reportBox', staff);
+  show('reportBox', staff); show('classBox', me.role === 'admin');
   if (staff) { defaultTimes(); loadTrainings(); $('rMonth').value ||= thisMonth(); loadReport(); }
   if (['member', 'coach'].includes(me.role)) loadHistory();
 }
@@ -57,21 +74,32 @@ async function loadUsers() {
   };
   const pend = users.filter((u) => u.status === 'pending');
   fill('pending', pend.length ? pend.map((u) => {
-    const item = li(`${u.name} (${u.username}, ${u.role})`);
+    const item = li(`${u.name} (${u.username}, ${u.role}${u.groups ? ', ' + u.groups : ''})`);
     item.append(act('Setujui', 'approve', u), act('Tolak', 'reject', u)); return item;
   }) : [li('Tidak ada')]);
   const opt = (u) => Object.assign(document.createElement('option'), { value: u.id, textContent: `${u.name} (${u.username})` });
   const active = users.filter((u) => u.status === 'active');
   $('lnParent').replaceChildren(...active.filter((u) => u.role === 'parent').map(opt));
   $('lnMember').replaceChildren(...active.filter((u) => u.role === 'member').map(opt));
+  classUsers = active.filter((u) => ['member', 'coach'].includes(u.role));
+  const keep = $('kUser').value;
+  $('kUser').replaceChildren(...classUsers.map((u) => Object.assign(opt(u), { textContent: `${u.name} (${u.role}${u.groups ? ', ' + u.groups : ', tanpa kelas'})` })));
+  if (keep) $('kUser').value = keep;
+  showUserGroups();
+}
+let classUsers = [];
+function showUserGroups() {
+  const u = classUsers.find((x) => String(x.id) === $('kUser').value);
+  setChecked('kGroups', u ? u.group_ids : []);
 }
 
 async function loadReport() {
   const month = $('rMonth').value || thisMonth();
-  $('csvLink').href = `/api/reports/monthly?month=${encodeURIComponent(month)}&format=csv`;
+  const q = `month=${encodeURIComponent(month)}${$('rGroup').value ? '&group=' + $('rGroup').value : ''}`;
+  $('csvLink').href = `/api/reports/monthly?${q}&format=csv`;
   try {
-    const { rows } = await api(`/reports/monthly?month=${encodeURIComponent(month)}`);
-    fill('report', rows.length ? rows.map((r) => li(`${r.name} (${r.role}) — ${pct(r)}`)) : [li('Belum ada anggota aktif')]);
+    const { rows } = await api(`/reports/monthly?${q}`);
+    fill('report', rows.length ? rows.map((r) => li(`${r.name} (${r.role}${r.groups ? ', ' + r.groups : ''}) — ${pct(r)}`)) : [li('Belum ada anggota aktif')]);
   } catch (e) { say(e.message); }
 }
 
@@ -103,7 +131,7 @@ async function loadChildren() {
 async function loadTrainings() {
   const ts = await api('/trainings');
   fill('trainings', ts.map((t) => {
-    const item = li(`${t.title} — ${fmt(t.starts_at)} `);
+    const item = li(`${t.title}${t.groups ? ' [' + t.groups + ']' : ''} — ${fmt(t.starts_at)} `);
     const b = Object.assign(document.createElement('button'), { textContent: 'QR & kehadiran' });
     b.style.width = 'auto'; b.onclick = () => openQr(t.id);
     item.append(b); return item;
@@ -161,7 +189,7 @@ $('toSignup').onclick = (e) => { e.preventDefault(); showSignup = true; say('');
 $('toLogin').onclick = (e) => { e.preventDefault(); showSignup = false; say(''); init(); };
 $('btnSignup').onclick = async () => {
   try {
-    await api('/signup', { name: $('sName').value, username: $('sUser').value, password: $('sPass').value, role: $('sRole').value });
+    await api('/signup', { name: $('sName').value, username: $('sUser').value, password: $('sPass').value, role: $('sRole').value, group_id: Number($('sGroup').value) });
     $('sPass').value = ''; showSignup = false; init();
     say('Pendaftaran terkirim. Tunggu persetujuan admin sebelum masuk.', true);
   } catch (e) { say(e.message); }
@@ -181,6 +209,16 @@ $('btnSetup').onclick = async () => {
 };
 window.addEventListener('hashchange', init);
 $('rMonth').onchange = loadReport;
+$('rGroup').onchange = loadReport;
+$('kUser').onchange = showUserGroups;
+$('sRole').onchange = () => show('sGroupWrap', $('sRole').value === 'member');
+$('btnGroups').onclick = async () => {
+  try {
+    if (!$('kUser').value) throw new Error('Pilih anggota dulu');
+    await api(`/users/${$('kUser').value}/groups`, { group_ids: checkedIds('kGroups') });
+    say('Kelas disimpan', true); loadUsers();
+  } catch (e) { say(e.message); }
+};
 $('btnLogout').onclick = async () => { stopScan(); clearInterval(qrTimer); await api('/logout', {}); init(); };
 $('btnScan').onclick = async () => {
   if (scanning) return stopScan();
@@ -206,8 +244,9 @@ $('btnCreate').onclick = async () => {
     if (ends < Date.now() / 1000) throw new Error('Waktu selesai sudah lewat; sesi ini tidak bisa dipakai absen');
     await api('/trainings', {
       title: $('tTitle').value, lat: loc.latitude, lng: loc.longitude, radius_m: 200, starts_at: starts, ends_at: ends,
+      group_ids: checkedIds('tGroups'),
     });
-    say('Sesi dibuat', true); defaultTimes(); loadTrainings();
+    say('Sesi dibuat', true); setChecked('tGroups', []); defaultTimes(); loadTrainings();
   } catch (e) { say(e.message); }
 };
 $('btnUser').onclick = async () => {
