@@ -433,6 +433,22 @@ test('izin/sakit: alur member -> pending -> staf menyetujui', async () => {
   assert.equal((await call(`/api/absences/${mine.id}/cancel`, { cookie: m.cookie, body: {} })).status, 200); // pemilik batal saat pending
 });
 
+test('izin/sakit: member dan coach melihat status pengajuannya sendiri', async () => {
+  const sid = 490; await mkTrainingAt(sid, nowS() + DAY);
+  const m = await login('budi', '50.3.0.1');
+  const c = await login('coach', '50.3.0.2');
+  assert.equal((await call('/api/absences', { cookie: m.cookie, body: { training_id: sid, kind: 'sakit', note: 'demam' } })).status, 201);
+  assert.equal((await call('/api/absences', { cookie: c.cookie, body: { training_id: sid, kind: 'izin' } })).status, 201);
+  const mine = (await call('/api/absences/mine', { cookie: m.cookie })).data.find((x) => x.title && x.note === 'demam');
+  assert.deepEqual([mine.kind, mine.status], ['sakit', 'pending']);
+  const cm = (await call('/api/absences/mine', { cookie: c.cookie })).data;
+  assert.ok(cm.length >= 1 && cm.every((x) => x.note !== 'demam'));       // hanya milik sendiri
+  assert.equal((await call('/api/absences/mine')).status, 401);
+  const p = await login('ibu', '50.3.0.3');
+  assert.equal((await call('/api/absences/mine', { cookie: p.cookie })).status, 403);
+  await db.prepare('DELETE FROM absences WHERE training_id=490').run();
+});
+
 test('izin/sakit: akun parent lama tidak bisa mengajukan', async () => {
   const sid = 402; await mkTrainingAt(sid, nowS() + DAY);
   const p = await login('ibu', '50.2.0.1');

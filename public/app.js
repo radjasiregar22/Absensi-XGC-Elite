@@ -61,7 +61,7 @@ async function init() {
   show('coachBox', staff); show('adminBox', me.role === 'admin'); show('approvalBox', me.role === 'admin');
   if (me.role === 'admin') loadUsers();
   show('histBox', ['member', 'coach'].includes(me.role));
-  show('absBox', true); show('absPendingBox', staff);
+  show('myAbsBox', ['member', 'coach'].includes(me.role)); show('absBox', true); show('absPendingBox', staff);
   loadAbsence(); if (staff) loadAbsPending();
   show('reportBox', staff); show('classBox', me.role === 'admin');
   if (staff) { defaultTimes(); loadTrainings(); $('rMonth').value ||= thisMonth(); loadReport(); }
@@ -122,10 +122,19 @@ async function loadAbsence() {
     const keep = who.value;
     who.replaceChildren(...people.map((u) => Object.assign(document.createElement('option'), { value: u.id, textContent: u.name })));
     if (keep && people.some((u) => String(u.id) === keep)) who.value = keep;
+    else if (people.some((u) => u.id === me.id)) who.value = me.id; // coach/admin: default ke diri sendiri
   } catch (e) { say(e.message); }
   loadAbsSessions();
 }
+async function loadMyAbsences() {
+  if (!['member', 'coach'].includes(me?.role)) return;
+  try {
+    const rows = await api('/absences/mine');
+    fill('myAbs', rows.length ? rows.map((x) => li(`${x.title} — ${fmt(x.starts_at)}: ${x.kind}, ${STATUS_ID[x.status]}${x.note ? ' ("' + x.note + '")' : ''}`)) : [li('Belum ada pengajuan')]);
+  } catch (e) { say(e.message); }
+}
 async function loadAbsSessions() {
+  loadMyAbsences();
   const uid = $('aWho').value;
   if (!uid) { fill('aSession', []); fill('aList', [li('Belum ada anggota')]); return; }
   try {

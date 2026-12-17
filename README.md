@@ -30,7 +30,7 @@ Ada 13 kelas tetap: Kelas Akademi, KU8, KU9, KU10, KU11, KU12, KU13, KU14, KU15,
 - **Konsekuensi:** member tanpa kelas hanya bisa absen di sesi "semua kelas". Setelah fitur ini aktif, tetapkan kelas semua anggota lama sebelum membuat sesi berkelas.
 
 ## Izin dan sakit
-- **Pengajuan:** member mengajukan untuk dirinya, coach untuk dirinya. Pilih sesi, jenis (izin/sakit), dan alasan (opsional, maks. 200 karakter). Status awal **menunggu persetujuan**.
+- **Pengajuan:** member mengajukan untuk dirinya, coach untuk dirinya. Pilih sesi, jenis (izin/sakit), dan alasan (opsional, maks. 200 karakter). Status awal **menunggu persetujuan**. Member dan coach melihat status semua pengajuannya sendiri (menunggu/disetujui/ditolak) di bagian "Status izin / sakit saya".
 - **Pencatatan langsung:** coach/admin mencatat untuk orang lain (mis. kabar dari orang tua lewat WhatsApp) dan langsung **disetujui**.
 - **Persetujuan:** admin boleh memutuskan semua pengajuan; coach hanya pengajuan **member** (bukan miliknya sendiri atau coach lain). Pengajuan coach hanya diputuskan admin.
 - **Batas waktu:** sesi harus untuk kelas orang tersebut, dan bisa diajukan sampai **7 hari setelah sesi selesai** (laporan terlambat diperbolehkan).

@@ -351,6 +351,12 @@ async function route(req, env, url, user) {
       .bind(target.id, now - config.absenceDaysAfter * 86400, now + 30 * 86400).all()).results;
     return json({ user: { id: target.id, name: target.name }, sessions: rows });
   }
+  if (m === 'GET' && p === '/api/absences/mine') { // status izin/sakit milik pemanggil sendiri
+    need(user, 'member', 'coach');
+    return json((await db.prepare(`SELECT ab.id, ab.kind, ab.status, ab.note, t.title, t.starts_at
+      FROM absences ab JOIN trainings t ON t.id=ab.training_id WHERE ab.user_id=? ORDER BY t.starts_at DESC LIMIT 100`)
+      .bind(user.id).all()).results);
+  }
   if (m === 'POST' && p === '/api/absences') {
     need(user, 'member', 'coach', 'admin');
     const { training_id, kind, note = '' } = body;
