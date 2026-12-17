@@ -209,6 +209,23 @@ async function route(req, env, url, user) {
     ]);
     return json({ ok: true });
   }
+  if (m === 'POST' && p === '/api/me/password') { // ganti password sendiri (mis. setelah diberi password sementara)
+    need(user, ...ROLES);
+    const key = `pwchange|${user.id}`;
+    if (await loginBlocked(db, key)) throw new HttpError(429, 'Terlalu banyak percobaan. Coba lagi 15 menit lagi.');
+    const u = await db.prepare('SELECT password_hash FROM users WHERE id=?').bind(user.id).first();
+    if (typeof body.password !== 'string' || !await checkPassword(body.password, u.password_hash)) {
+      await loginFail(db, key); throw new HttpError(401, 'Password saat ini salah');
+    }
+    const np = body.new_password;
+    if (typeof np !== 'string' || np.length < 8 || np.length > 200) throw new HttpError(400, 'Password baru minimal 8 karakter');
+    const keep = cookieOf(req, 'sid');
+    await db.batch([
+      db.prepare('UPDATE users SET password_hash=? WHERE id=?').bind(await hashPassword(np), user.id),
+      db.prepare('DELETE FROM login_sessions WHERE user_id=? AND id<>?').bind(user.id, keep ?? ''), // perangkat lain keluar
+    ]);
+    return json({ ok: true });
+  }
   if (m === 'POST' && p === '/api/me/phone') {
     need(user, ...ROLES);
     const phone = normalizePhone(body.phone);
@@ -282,11 +299,33 @@ async function route(req, env, url, user) {
     return json((await db.prepare('SELECT id, name FROM class_groups ORDER BY sort').all()).results);
   if (m === 'GET' && p === '/api/users') {
     need(user, 'admin');
-    const rows = (await db.prepare(`SELECT u.id, u.username, u.name, u.role, u.status, ${GROUP_NAMES_OF_USER} AS groups, ${GROUP_IDS_OF_USER} AS gids
+    const rows = (await db.prepare(`SELECT u.id, u.username, u.name, u.role, u.status, (u.phone IS NOT NULL) AS has_phone, ${GROUP_NAMES_OF_USER} AS groups, ${GROUP_IDS_OF_USER} AS gids
       FROM users u WHERE u.role IN ('member','coach') ORDER BY u.status DESC, u.name LIMIT 500`).all()).results;
-    return json(rows.map(({ gids, ...r }) => ({ ...r, group_ids: idList(gids) })));
+    return json(rows.map(({ gids, has_phone, ...r }) => ({ ...r, has_phone: !!has_phone, group_ids: idList(gids) })));
   }
   let a;
+  // --- Bantuan admin untuk anggota/coach: password sementara dan nomor WhatsApp ---
+  if (m === 'POST' && (a = p.match(/^\/api\/users\/(\d+)\/(reset-password|phone)$/))) {
+    need(user, 'admin');
+    const id = Number(a[1]);
+    const target = await db.prepare("SELECT id FROM users WHERE id=? AND role IN ('member','coach') AND status='active'").bind(id).first();
+    if (!target) throw new HttpError(404, 'Member atau coach aktif tidak ditemukan');
+    if (a[2] === 'phone') {
+      const phone = normalizePhone(body.phone);
+      if (!phone) throw new HttpError(400, 'Nomor WhatsApp tidak valid (contoh 081234567890)');
+      await db.prepare('UPDATE users SET phone=? WHERE id=?').bind(phone, id).run();
+      return json({ ok: true });
+    }
+    // Password sementara acak, ditampilkan sekali ke admin. Sesi login dan kode reset lama dicabut.
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'; // tanpa huruf/angka yang mirip
+    const temp = [...crypto.getRandomValues(new Uint8Array(10))].map((b) => alphabet[b % alphabet.length]).join('');
+    await db.batch([
+      db.prepare('UPDATE users SET password_hash=? WHERE id=?').bind(await hashPassword(temp), id),
+      db.prepare('DELETE FROM login_sessions WHERE user_id=?').bind(id),
+      db.prepare('DELETE FROM password_resets WHERE user_id=?').bind(id),
+    ]);
+    return json({ password: temp });
+  }
   if (m === 'POST' && (a = p.match(/^\/api\/users\/(\d+)\/groups$/))) {
     need(user, 'admin');
     const id = Number(a[1]);

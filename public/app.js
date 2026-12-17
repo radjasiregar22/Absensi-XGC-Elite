@@ -60,7 +60,7 @@ async function init() {
   $('who').textContent = me.name; $('role').textContent = me.role;
   const staff = ['admin', 'coach'].includes(me.role);
   show('scanBox', ['member', 'coach'].includes(me.role));
-  show('coachBox', staff); show('adminBox', me.role === 'admin'); show('approvalBox', me.role === 'admin');
+  show('coachBox', staff); show('adminBox', me.role === 'admin'); show('approvalBox', me.role === 'admin'); show('helpBox', me.role === 'admin');
   if (me.role === 'admin') loadUsers();
   show('histBox', ['member', 'coach'].includes(me.role));
   show('myAbsBox', ['member', 'coach'].includes(me.role)); show('absBox', true); show('absPendingBox', staff);
@@ -89,6 +89,9 @@ async function loadUsers() {
   const keep = $('kUser').value;
   $('kUser').replaceChildren(...classUsers.map((u) => Object.assign(opt(u), { textContent: `${u.name} (${u.role}${u.groups ? ', ' + u.groups : ', tanpa kelas'})` })));
   if (keep) $('kUser').value = keep;
+  const hKeep = $('hUser').value;
+  $('hUser').replaceChildren(...classUsers.map((u) => Object.assign(opt(u), { value: u.id, textContent: `${u.name} (${u.username}, ${u.role}, ${u.has_phone ? 'ada nomor WA' : 'tanpa nomor WA'})` })));
+  if (hKeep) $('hUser').value = hKeep;
   showUserGroups();
 }
 let classUsers = [];
@@ -262,6 +265,28 @@ $('btnReset').onclick = async () => {
     await api('/password-reset/confirm', { username: $('fUser').value, code: $('fCode').value, password: $('fPass').value });
     $('fCode').value = ''; $('fPass').value = ''; show('forgotStep2', false); showForgot = false; init();
     say('Password diubah. Silakan masuk dengan password baru.', true);
+  } catch (e) { say(e.message); }
+};
+$('btnTemp').onclick = async () => {
+  try {
+    if (!$('hUser').value) throw new Error('Pilih pengguna dulu');
+    if (!confirm('Buat password sementara? Password lama tidak berlaku dan pengguna keluar dari semua perangkat.')) return;
+    const r = await api(`/users/${$('hUser').value}/reset-password`, {});
+    $('hResult').textContent = `Password sementara: ${r.password} (hanya tampil sekali, catat sekarang)`;
+    say('Password sementara dibuat', true);
+  } catch (e) { say(e.message); }
+};
+$('btnHPhone').onclick = async () => {
+  try {
+    if (!$('hUser').value) throw new Error('Pilih pengguna dulu');
+    await api(`/users/${$('hUser').value}/phone`, { phone: $('hPhone').value });
+    $('hPhone').value = ''; loadUsers(); say('Nomor WhatsApp disimpan', true);
+  } catch (e) { say(e.message); }
+};
+$('btnPw').onclick = async () => {
+  try {
+    await api('/me/password', { password: $('cOld').value, new_password: $('cNew').value });
+    $('cOld').value = ''; $('cNew').value = ''; say('Password diganti', true);
   } catch (e) { say(e.message); }
 };
 $('btnPhone').onclick = async () => {
