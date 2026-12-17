@@ -22,6 +22,7 @@ function defaultTimes() {
   $('tEnd').value = localInput(new Date(now.getTime() + 2 * 3600 * 1000));
 }
 
+const wibTime = (sec) => new Date((sec + 7 * 3600) * 1000).toISOString().slice(0, 16).replace('T', ' '); // WIB
 const thisMonth = () => new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 7); // bulan WIB
 const pct = (r) => (r && r.total
   ? `${r.attended} hadir, ${r.izin ?? 0} izin, ${r.sakit ?? 0} sakit, ${r.alpa ?? 0} alpa dari ${r.total} sesi (${r.percent === null ? '–' : r.percent + '%'})`
@@ -112,9 +113,19 @@ async function loadReport() {
   const month = $('rMonth').value || thisMonth();
   const q = `month=${encodeURIComponent(month)}${$('rGroup').value ? '&group=' + $('rGroup').value : ''}`;
   $('csvLink').href = `/api/reports/monthly?${q}&format=csv`;
+  $('csvDetailLink').href = `/api/reports/monthly?${q}&format=csv&detail=1`;
   try {
     const { rows } = await api(`/reports/monthly?${q}`);
-    fill('report', rows.length ? rows.map((r) => li(`${r.name} (${r.role}${r.groups ? ', ' + r.groups : ''}) — ${pct(r)}`)) : [li('Belum ada anggota aktif')]);
+    fill('report', rows.length ? rows.map((r) => {
+      const item = li(`${r.name} (${r.role}${r.groups ? ', ' + r.groups : ''}) — ${pct(r)}`);
+      if (r.checkins.length) {
+        const d = document.createElement('details');
+        d.append(Object.assign(document.createElement('summary'), { textContent: `Waktu check-in (${r.checkins.length})` }),
+          ...r.checkins.map((c) => Object.assign(document.createElement('div'), { textContent: `${wibTime(c.checked_at)} WIB — ${c.title}` })));
+        item.append(d);
+      }
+      return item;
+    }) : [li('Belum ada anggota aktif')]);
   } catch (e) { say(e.message); }
 }
 

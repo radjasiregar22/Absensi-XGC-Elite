@@ -70,14 +70,30 @@ const GROUP_NAMES_OF_USER = `(SELECT group_concat(name, ', ') FROM (SELECT g.nam
 const GROUP_IDS_OF_USER = `(SELECT group_concat(ug.group_id) FROM user_groups ug WHERE ug.user_id=u.id)`;
 const idList = (s) => (s ? s.split(',').map(Number) : []);
 
+const COUNTED = `t.starts_at >= ?1 AND t.starts_at < ?2 AND t.ends_at <= ?3 AND t.ends_at > u.active_since
+    AND (NOT EXISTS (SELECT 1 FROM training_groups tg WHERE tg.training_id=t.id)
+         OR EXISTS (SELECT 1 FROM training_groups tg JOIN user_groups ug ON ug.group_id=tg.group_id
+                    WHERE tg.training_id=t.id AND ug.user_id=u.id))`;
+// Waktu check-in WIB, "YYYY-MM-DD HH:MM".
+const wib = (sec) => new Date((sec + config.tzOffsetHours * 3600) * 1000).toISOString().slice(0, 16).replace('T', ' ');
+
+/** Satu baris per check-in yang dihitung sebagai "hadir" pada laporan bulan itu (filter sama dengan monthlyReport). */
+async function monthlyCheckins(db, month, userId = null, groupId = null) {
+  const [from, to] = monthRange(month);
+  return (await db.prepare(`SELECT u.id AS user_id, u.name, u.role, ${GROUP_NAMES_OF_USER} AS groups,
+      t.title, t.starts_at, a.checked_at, a.distance_m
+    FROM attendance a JOIN trainings t ON t.id=a.training_id JOIN users u ON u.id=a.user_id
+    WHERE u.status='active' AND u.left_at IS NULL AND u.role IN ('member','coach') AND (?4 IS NULL OR u.id=?4)
+      AND (?5 IS NULL OR EXISTS (SELECT 1 FROM user_groups ug WHERE ug.user_id=u.id AND ug.group_id=?5))
+      AND ${COUNTED}
+    ORDER BY u.role, u.name, a.checked_at`).bind(from, to, nowSec(), userId, groupId).all()).results;
+}
+
 async function monthlyReport(db, month, userId = null, groupId = null) {
   const [from, to] = monthRange(month);
   // Sesi dihitung untuk seseorang bila: bulan ini, sudah selesai, berakhir setelah akun aktif, dan
   // (sesi tidak menarget kelas mana pun ATAU kelasnya beririsan dengan kelas orang tsb).
-  const counted = `t.starts_at >= ?1 AND t.starts_at < ?2 AND t.ends_at <= ?3 AND t.ends_at > u.active_since
-    AND (NOT EXISTS (SELECT 1 FROM training_groups tg WHERE tg.training_id=t.id)
-         OR EXISTS (SELECT 1 FROM training_groups tg JOIN user_groups ug ON ug.group_id=tg.group_id
-                    WHERE tg.training_id=t.id AND ug.user_id=u.id))`;
+  const counted = COUNTED;
   const rows = (await db.prepare(`SELECT u.id, u.name, u.role, ${GROUP_NAMES_OF_USER} AS groups,
       (SELECT count(*) FROM trainings t WHERE ${counted}) AS total,
       (SELECT count(*) FROM attendance a JOIN trainings t ON t.id=a.training_id WHERE a.user_id=u.id AND ${counted}) AS attended,
@@ -453,14 +469,21 @@ async function route(req, env, url, user) {
         throw new HttpError(400, 'Kelas tidak dikenal');
     }
     const rows = await monthlyReport(db, month, null, groupId);
+    const checkins = await monthlyCheckins(db, month, null, groupId);
+    const byUser = new Map();
+    for (const c of checkins) (byUser.get(c.user_id) ?? byUser.set(c.user_id, []).get(c.user_id)).push(c);
+    const csvResponse = (lines, name) => new Response('\ufeff' + lines.join('\r\n'), { headers: {
+      'Content-Type': 'text/csv; charset=utf-8', 'Cache-Control': 'no-store',
+      'Content-Disposition': `attachment; filename="${name}-${month}.csv"` } });
     if (url.searchParams.get('format') === 'csv') {
-      const csv = ['Nama,Peran,Kelas,Hadir,Izin,Sakit,Alpa,Total sesi,Persen',
-        ...rows.map((r) => [r.name, r.role, r.groups ?? '', r.attended, r.izin, r.sakit, r.alpa, r.total, r.percent ?? ''].map(csvCell).join(','))].join('\r\n');
-      return new Response('\ufeff' + csv, { headers: {
-        'Content-Type': 'text/csv; charset=utf-8', 'Cache-Control': 'no-store',
-        'Content-Disposition': `attachment; filename="laporan-${month}.csv"` } });
+      if (url.searchParams.get('detail') === '1') // satu baris per check-in
+        return csvResponse(['Nama,Peran,Kelas,Sesi,Tanggal sesi (WIB),Waktu check-in (WIB),Jarak (m)',
+          ...checkins.map((c) => [c.name, c.role, c.groups ?? '', c.title, wib(c.starts_at), wib(c.checked_at), c.distance_m].map(csvCell).join(','))], 'kehadiran-detail');
+      return csvResponse(['Nama,Peran,Kelas,Hadir,Izin,Sakit,Alpa,Total sesi,Persen,Waktu check-in (WIB)',
+        ...rows.map((r) => [r.name, r.role, r.groups ?? '', r.attended, r.izin, r.sakit, r.alpa, r.total, r.percent ?? '',
+          (byUser.get(r.id) ?? []).map((c) => wib(c.checked_at)).join('; ')].map(csvCell).join(','))], 'laporan');
     }
-    return json({ month, rows });
+    return json({ month, rows: rows.map((r) => ({ ...r, checkins: (byUser.get(r.id) ?? []).map((c) => ({ title: c.title, checked_at: c.checked_at })) })) });
   }
   if (m === 'GET' && p === '/api/summary/me') {
     need(user, 'member', 'coach');
