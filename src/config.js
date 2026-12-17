@@ -13,5 +13,8 @@ export const config = {
   // Kebijakan persen: false = izin/sakit yang DISETUJUI dikeluarkan dari penyebut (tidak mengurangi persen).
   // true = tetap dihitung tidak hadir (hanya ditampilkan terpisah).
   excusedCountsAsAbsent: false,
+  resetCodeTtlSec: 10 * 60,              // kode reset password berlaku 10 menit
+  resetMaxAttempts: 5,                   // salah 5 kali -> kode hangus
+  resetRequestsPerHour: 3,               // permintaan kode per username dan per IP
   tzOffsetHours: 7,                      // batas bulan laporan memakai WIB (UTC+7, tanpa DST)
 };

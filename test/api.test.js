@@ -73,7 +73,7 @@ test('alur penuh: coach buat sesi + QR, member absen lewat API', async () => {
 });
 
 // ---- Sign up ----
-const signup = (body, ip = '10.0.0.1') => call('/api/signup', { body, ip });
+const signup = (body, ip = '10.0.0.1') => call('/api/signup', { body: { phone: '081234567890', ...body }, ip });
 const adminCookie = async () => (await login('admin', '11.11.11.11')).cookie;
 
 test('signup: akun pending tidak bisa login sampai disetujui admin', async () => {
@@ -513,4 +513,86 @@ test('izin/sakit: wajib login', async () => {
   for (const path of ['/api/absence-options', '/api/absences/pending', '/api/members'])
     assert.equal((await call(path)).status, 401);
   assert.equal((await call('/api/absences', { body: { training_id: 1, kind: 'izin' } })).status, 401);
+});
+
+// ---- Nomor WhatsApp dan lupa password ----
+const outbox = [];
+env.WA_PROVIDER = 'memory'; env.WA_OUTBOX = outbox;
+const reqReset = (username, ip) => call('/api/password-reset/request', { body: { username }, ip });
+const confirmReset = (body, ip) => call('/api/password-reset/confirm', { body, ip });
+const lastCode = () => outbox.at(-1).text.match(/: (\d{6})\./)[1];
+
+test('signup: nomor WhatsApp wajib, dinormalisasi ke 628...', async () => {
+  const base = { name: 'N', password: 'rahasia123', role: 'member', group_id: 7 };
+  const raw = (b, ip) => call('/api/signup', { body: b, ip });
+  assert.equal((await raw({ ...base, username: 'wa1' }, '60.0.0.1')).status, 400);                   // tanpa nomor
+  assert.equal((await raw({ ...base, username: 'wa1', phone: '12345' }, '60.0.0.1')).status, 400);   // tidak valid
+  assert.equal((await raw({ ...base, username: 'wa1', phone: 'abc08123' }, '60.0.0.1')).status, 400);
+  assert.equal((await raw({ ...base, username: 'wa1', phone: '+62 812-3456-7890' }, '60.0.0.1')).status, 201);
+  assert.equal((await raw({ ...base, username: 'wa2', phone: '0812 3456 7891' }, '60.0.0.1')).status, 201);
+  assert.equal((await db.prepare("SELECT phone FROM users WHERE username='wa1'").first()).phone, '6281234567890');
+  assert.equal((await db.prepare("SELECT phone FROM users WHERE username='wa2'").first()).phone, '6281234567891');
+});
+
+test('lupa password: kode terkirim, password berubah, sesi lama keluar, kode sekali pakai', async () => {
+  await db.prepare("UPDATE users SET phone='6281111111111' WHERE username='budi'").run();
+  const old = await login('budi', '61.0.0.1');
+  assert.equal((await call('/api/me', { cookie: old.cookie })).status, 200);
+  const r = await reqReset('budi', '61.0.0.2');
+  assert.equal(r.status, 200);
+  assert.deepEqual([outbox.at(-1).phone, /Kode reset/.test(outbox.at(-1).text)], ['6281111111111', true]);
+  const code = lastCode();
+  assert.equal((await confirmReset({ username: 'budi', code: '000000', password: 'baru12345' }, '61.0.0.2')).status, 400); // salah
+  assert.equal((await confirmReset({ username: 'budi', code, password: 'pendek' }, '61.0.0.2')).status, 400);            // password lemah
+  assert.equal((await confirmReset({ username: 'budi', code, password: 'baru12345' }, '61.0.0.2')).status, 200);
+  assert.equal((await call('/api/me', { cookie: old.cookie })).status, 401);                    // sesi lama dicabut
+  assert.equal((await call('/api/login', { body: { username: 'budi', password: 'password123' }, ip: '61.0.0.3' })).status, 401);
+  assert.equal((await call('/api/login', { body: { username: 'budi', password: 'baru12345' }, ip: '61.0.0.3' })).status, 200);
+  assert.equal((await confirmReset({ username: 'budi', code, password: 'lain123456' }, '61.0.0.2')).status, 400);        // sekali pakai
+  await db.prepare("UPDATE users SET password_hash=? WHERE username='budi'").bind(pwHash).run();
+});
+
+test('lupa password: tidak membocorkan akun, tanpa nomor/pending tidak dikirimi', async () => {
+  const before = outbox.length;
+  const a = await reqReset('tidak-ada', '62.0.0.1');
+  const b = await reqReset('coach', '62.0.0.2');        // aktif tapi belum punya nomor
+  const c = await reqReset('wa1', '62.0.0.3');          // pending
+  assert.deepEqual([a.status, b.status, c.status], [200, 200, 200]);
+  assert.deepEqual(a.data, b.data); assert.deepEqual(a.data, c.data);   // jawaban identik
+  assert.equal(outbox.length, before);
+});
+
+test('lupa password: kode kedaluwarsa, salah 5 kali hangus, permintaan dibatasi', async () => {
+  await db.prepare("UPDATE users SET phone='6281111111112' WHERE username='coach'").run();
+  await reqReset('coach', '63.0.0.1');
+  const good = lastCode();
+  await db.prepare("UPDATE password_resets SET expires_at=1").run();
+  assert.equal((await confirmReset({ username: 'coach', code: good, password: 'baru12345' }, '63.0.0.2')).status, 400);   // kedaluwarsa
+  await reqReset('coach', '63.0.0.1');
+  const code = lastCode();
+  const wrong = code === '123456' ? '654321' : '123456';
+  for (let i = 0; i < 5; i++) await confirmReset({ username: 'coach', code: wrong, password: 'baru12345' }, `63.1.0.${i}`); // IP berbeda: lolos pembatas IP
+  assert.equal((await confirmReset({ username: 'coach', code, password: 'baru12345' }, '63.0.0.9')).status, 400);          // kode sudah hangus
+  assert.equal((await reqReset('coach', '63.0.0.1')).status, 429);                                                          // permintaan ke-4
+});
+
+test('lupa password: pengirim gagal -> kode dibuang; tanpa penyedia -> tidak ada kode', async () => {
+  await db.prepare("UPDATE users SET phone='6281111111113' WHERE username='ibu'").run();
+  const saved = env.WA_PROVIDER;
+  env.WA_PROVIDER = 'fonnte'; delete env.WA_TOKEN;               // tidak terkonfigurasi
+  await db.prepare('DELETE FROM password_resets').run();
+  assert.equal((await reqReset('ibu', '64.0.0.1')).status, 200);
+  assert.equal((await db.prepare('SELECT count(*) c FROM password_resets').first()).c, 0);
+  env.WA_PROVIDER = saved;
+});
+
+test('ganti nomor WhatsApp sendiri: wajib password saat ini', async () => {
+  const m = await login('budi', '65.0.0.1');
+  const set = (body) => call('/api/me/phone', { cookie: m.cookie, body, ip: '65.0.0.1' });
+  assert.equal((await call('/api/me/phone', { body: { phone: '081234567890', password: 'password123' } })).status, 401);
+  assert.equal((await set({ phone: '081234567890', password: 'salah-salah' })).status, 401);
+  assert.equal((await set({ phone: '12345', password: 'password123' })).status, 400);
+  assert.equal((await set({ phone: '0899 1111 2222', password: 'password123' })).status, 200);
+  assert.equal((await db.prepare("SELECT phone FROM users WHERE username='budi'").first()).phone, '6289911112222');
+  assert.equal((await call('/api/me', { cookie: m.cookie })).data.has_phone, 1);
 });

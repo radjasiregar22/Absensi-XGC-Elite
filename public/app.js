@@ -44,7 +44,7 @@ async function loadGroups() {
 const checkedIds = (id) => [...$(id).querySelectorAll('input:checked')].map((c) => Number(c.value));
 const setChecked = (id, ids) => $(id).querySelectorAll('input').forEach((c) => { c.checked = ids.includes(Number(c.value)); });
 
-let showSignup = false;
+let showSignup = false, showForgot = false;
 let me, loc, qrTimer, stream, scanning = false;
 
 async function init() {
@@ -53,8 +53,10 @@ async function init() {
   const setup = location.hash === '#setup';
   $('logo').classList.toggle('small', !!me);
   show('setup', !me && setup);
-  show('login', !me && !showSignup && !setup); show('signup', !me && showSignup && !setup); show('app', !!me);
+  show('login', !me && !showSignup && !showForgot && !setup); show('signup', !me && showSignup && !showForgot && !setup);
+  show('forgot', !me && showForgot && !setup); show('app', !!me);
   if (!me) return;
+  $('phoneState').textContent = me.has_phone ? 'Nomor sudah tersimpan. Isi di bawah untuk menggantinya.' : 'Belum ada nomor. Tambahkan agar bisa reset password lewat WhatsApp.';
   $('who').textContent = me.name; $('role').textContent = me.role;
   const staff = ['admin', 'coach'].includes(me.role);
   show('scanBox', ['member', 'coach'].includes(me.role));
@@ -242,9 +244,30 @@ $('toSignup').onclick = (e) => { e.preventDefault(); showSignup = true; say('');
 $('toLogin').onclick = (e) => { e.preventDefault(); showSignup = false; say(''); init(); };
 $('btnSignup').onclick = async () => {
   try {
-    await api('/signup', { name: $('sName').value, username: $('sUser').value, password: $('sPass').value, role: $('sRole').value, group_id: Number($('sGroup').value) });
+    await api('/signup', { name: $('sName').value, username: $('sUser').value, password: $('sPass').value, role: $('sRole').value, phone: $('sPhone').value, group_id: Number($('sGroup').value) });
     $('sPass').value = ''; showSignup = false; init();
     say('Pendaftaran terkirim. Tunggu persetujuan admin sebelum masuk.', true);
+  } catch (e) { say(e.message); }
+};
+$('toForgot').onclick = (e) => { e.preventDefault(); showForgot = true; say(''); init(); };
+$('forgotBack').onclick = (e) => { e.preventDefault(); showForgot = false; show('forgotStep2', false); say(''); init(); };
+$('btnForgot').onclick = async () => {
+  try {
+    const r = await api('/password-reset/request', { username: $('fUser').value });
+    show('forgotStep2', true); say(r.message, true);
+  } catch (e) { say(e.message); }
+};
+$('btnReset').onclick = async () => {
+  try {
+    await api('/password-reset/confirm', { username: $('fUser').value, code: $('fCode').value, password: $('fPass').value });
+    $('fCode').value = ''; $('fPass').value = ''; show('forgotStep2', false); showForgot = false; init();
+    say('Password diubah. Silakan masuk dengan password baru.', true);
+  } catch (e) { say(e.message); }
+};
+$('btnPhone').onclick = async () => {
+  try {
+    await api('/me/phone', { phone: $('mPhone').value, password: $('mPass').value });
+    $('mPhone').value = ''; $('mPass').value = ''; init(); say('Nomor WhatsApp disimpan', true);
   } catch (e) { say(e.message); }
 };
 $('btnSetup').onclick = async () => {
@@ -307,7 +330,7 @@ $('btnCreate').onclick = async () => {
 };
 $('btnUser').onclick = async () => {
   try {
-    await api('/users', { username: $('nUser').value, name: $('nName').value, role: $('nRole').value, password: $('nPass').value });
+    await api('/users', { username: $('nUser').value, name: $('nName').value, role: $('nRole').value, phone: $('nPhone').value, password: $('nPass').value });
     say('Pengguna ditambahkan', true); $('nPass').value = '';
   } catch (e) { say(e.message); }
 };

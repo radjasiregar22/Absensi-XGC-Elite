@@ -1,6 +1,7 @@
 import QRCode from 'qrcode';
 import { config } from './config.js';
-import { checkPassword, hashPassword, DUMMY_HASH, randomId, safeEqual } from './crypto.js';
+import { checkPassword, hashPassword, DUMMY_HASH, randomId, safeEqual, hmac } from './crypto.js';
+import { normalizePhone, sendWhatsApp, waConfigured } from './whatsapp.js';
 import { makeToken } from './qrtoken.js';
 import { checkIn, HttpError } from './checkin.js';
 import { validCoord } from './geo.js';
@@ -15,7 +16,7 @@ const nowSec = () => Math.floor(Date.now() / 1000);
 async function currentUser(env, req) {
   const sid = cookieOf(req, 'sid');
   if (!sid) return null;
-  return env.DB.prepare(`SELECT u.id, u.username, u.name, u.role FROM login_sessions s
+  return env.DB.prepare(`SELECT u.id, u.username, u.name, u.role, (u.phone IS NOT NULL) AS has_phone FROM login_sessions s
     JOIN users u ON u.id = s.user_id WHERE s.id=? AND s.expires_at > ? AND u.status='active'`).bind(sid, nowSec()).first();
 }
 function need(user, ...roles) {
@@ -159,6 +160,69 @@ async function route(req, env, url, user) {
   }
   if (m === 'GET' && p === '/api/me') { need(user, ...ROLES); return json(user); }
 
+  // --- Lupa password: kode 6 digit dikirim ke WhatsApp nomor yang tersimpan ---
+  if (m === 'POST' && p === '/api/password-reset/request') {
+    const uname = typeof body.username === 'string' ? body.username.trim().toLowerCase() : '';
+    const ip = req.headers.get('CF-Connecting-IP') ?? 'unknown';
+    const kIp = `resetreq|${ip}`, kUser = `resetreq|u|${uname}`;
+    if (await limited(db, kIp, config.resetRequestsPerHour * 2, 3600) || await limited(db, kUser, config.resetRequestsPerHour, 3600))
+      throw new HttpError(429, 'Terlalu banyak permintaan. Coba lagi nanti.');
+    await hit(db, kIp, 3600); await hit(db, kUser, 3600);
+    // Jawaban selalu sama agar tidak membocorkan username mana yang ada atau punya nomor.
+    const reply = json({ ok: true, message: 'Jika akun ditemukan dan punya nomor WhatsApp, kode dikirim. Kode berlaku 10 menit. Jika tidak masuk, hubungi admin.' });
+    if (!uname || !waConfigured(env)) return reply;
+    const u = await db.prepare("SELECT id, phone FROM users WHERE username=? AND status='active' AND phone IS NOT NULL").bind(uname).first();
+    if (!u) return reply;
+    const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000).padStart(6, '0');
+    await db.prepare(`INSERT INTO password_resets (user_id, code_hash, expires_at, attempts) VALUES (?1,?2,?3,0)
+      ON CONFLICT(user_id) DO UPDATE SET code_hash=?2, expires_at=?3, attempts=0`)
+      .bind(u.id, await hmac(env.QR_SECRET, `reset|${u.id}|${code}`), nowSec() + config.resetCodeTtlSec).run();
+    try {
+      await sendWhatsApp(env, u.phone, `Kode reset password Absensi XGC Elite: ${code}. Berlaku 10 menit. Jangan bagikan kode ini ke siapa pun. Abaikan pesan ini jika Anda tidak memintanya.`);
+    } catch (e) {
+      console.error('Gagal kirim WhatsApp:', e.message);
+      await db.prepare('DELETE FROM password_resets WHERE user_id=?').bind(u.id).run();
+    }
+    return reply;
+  }
+  if (m === 'POST' && p === '/api/password-reset/confirm') {
+    const uname = typeof body.username === 'string' ? body.username.trim().toLowerCase() : '';
+    const { code, password } = body;
+    const bad = () => new HttpError(400, 'Kode salah atau sudah kedaluwarsa');
+    if (typeof password !== 'string' || password.length < 8 || password.length > 200) throw new HttpError(400, 'Password minimal 8 karakter');
+    const key = `resetcf|${req.headers.get('CF-Connecting-IP') ?? 'unknown'}|${uname}`;
+    if (await loginBlocked(db, key)) throw new HttpError(429, 'Terlalu banyak percobaan. Coba lagi 15 menit lagi.');
+    const row = await db.prepare(`SELECT r.user_id, r.code_hash, r.expires_at, r.attempts FROM password_resets r
+      JOIN users u ON u.id=r.user_id WHERE u.username=? AND u.status='active'`).bind(uname).first();
+    if (!row || row.expires_at < nowSec() || row.attempts >= config.resetMaxAttempts || typeof code !== 'string' || !/^\d{6}$/.test(code)) {
+      await loginFail(db, key); throw bad();
+    }
+    if (!safeEqual(await hmac(env.QR_SECRET, `reset|${row.user_id}|${code}`), row.code_hash)) {
+      await db.prepare('UPDATE password_resets SET attempts=attempts+1 WHERE user_id=?').bind(row.user_id).run();
+      await loginFail(db, key); throw bad();
+    }
+    await db.batch([
+      db.prepare('UPDATE users SET password_hash=? WHERE id=?').bind(await hashPassword(password), row.user_id),
+      db.prepare('DELETE FROM password_resets WHERE user_id=?').bind(row.user_id),
+      db.prepare('DELETE FROM login_sessions WHERE user_id=?').bind(row.user_id), // keluarkan sesi lama di semua perangkat
+      db.prepare('DELETE FROM login_attempts WHERE key LIKE ?').bind(`%|${uname}`),
+    ]);
+    return json({ ok: true });
+  }
+  if (m === 'POST' && p === '/api/me/phone') {
+    need(user, ...ROLES);
+    const phone = normalizePhone(body.phone);
+    if (!phone) throw new HttpError(400, 'Nomor WhatsApp tidak valid (contoh 081234567890)');
+    const key = `phone|${user.id}`;
+    if (await loginBlocked(db, key)) throw new HttpError(429, 'Terlalu banyak percobaan. Coba lagi 15 menit lagi.');
+    const u = await db.prepare('SELECT password_hash FROM users WHERE id=?').bind(user.id).first();
+    if (typeof body.password !== 'string' || !await checkPassword(body.password, u.password_hash)) {
+      await loginFail(db, key); throw new HttpError(401, 'Password salah');
+    }
+    await db.prepare('UPDATE users SET phone=? WHERE id=?').bind(phone, user.id).run();
+    return json({ ok: true });
+  }
+
   // Pembuatan admin pertama tanpa komputer: butuh secret SETUP_KEY dari dasbor Cloudflare.
   // Hanya berfungsi selama BELUM ada admin; setelah itu selalu ditolak (404).
   if (m === 'POST' && p === '/api/setup') {
@@ -187,11 +251,13 @@ async function route(req, env, url, user) {
   }
   if (m === 'POST' && p === '/api/signup') {
     const { username, name, role, password, group_id } = body;
+    const phone = normalizePhone(body.phone);
     const uname = typeof username === 'string' ? username.trim().toLowerCase() : '';
     if (!/^[a-z0-9._-]{3,30}$/.test(uname)) throw new HttpError(400, 'Username 3–30 karakter: huruf kecil, angka, titik, strip, garis bawah');
     if (typeof name !== 'string' || !name.trim() || name.trim().length > 60) throw new HttpError(400, 'Nama wajib diisi (maks. 60 karakter)');
     if (!config.selfSignupRoles.includes(role)) throw new HttpError(400, 'Pendaftaran mandiri hanya untuk member');
     if (typeof password !== 'string' || password.length < 8 || password.length > 200) throw new HttpError(400, 'Password minimal 8 karakter');
+    if (!phone) throw new HttpError(400, 'Nomor WhatsApp wajib diisi (contoh 081234567890)');
     const key = `signup|${req.headers.get('CF-Connecting-IP') ?? 'unknown'}`;
     if (await limited(db, key, config.signupMaxPerHour, 3600)) throw new HttpError(429, 'Terlalu banyak pendaftaran dari jaringan ini. Coba lagi nanti.');
     // Member wajib memilih kelas.
@@ -200,8 +266,8 @@ async function route(req, env, url, user) {
     await hit(db, key, 3600);
     let id;
     try {
-      id = (await db.prepare("INSERT INTO users (username,name,role,password_hash,status) VALUES (?,?,?,?,'pending')")
-        .bind(uname, name.trim(), role, await hashPassword(password)).run()).meta.last_row_id;
+      id = (await db.prepare("INSERT INTO users (username,name,role,password_hash,status,phone) VALUES (?,?,?,?,'pending',?)")
+        .bind(uname, name.trim(), role, await hashPassword(password), phone).run()).meta.last_row_id;
     } catch (e) {
       if (String(e.message).includes('UNIQUE')) throw new HttpError(409, 'Username sudah dipakai');
       throw e;
@@ -247,9 +313,11 @@ async function route(req, env, url, user) {
     if (gids.length && !['member', 'coach'].includes(role)) throw new HttpError(400, 'Kelas hanya untuk member atau coach');
     if (![username, name, password].every((s) => typeof s === 'string' && s.trim()) || !ROLES.includes(role) || password.length < 8)
       throw new HttpError(400, 'Data tidak valid (password min. 8 karakter)');
+    const phone = body.phone ? normalizePhone(body.phone) : null;
+    if (body.phone && !phone) throw new HttpError(400, 'Nomor WhatsApp tidak valid');
     try {
-      const r = await db.prepare('INSERT INTO users (username,name,role,password_hash,active_since) VALUES (?,?,?,?,?)')
-        .bind(username.trim(), name.trim(), role, await hashPassword(password), nowSec()).run();
+      const r = await db.prepare('INSERT INTO users (username,name,role,password_hash,active_since,phone) VALUES (?,?,?,?,?,?)')
+        .bind(username.trim(), name.trim(), role, await hashPassword(password), nowSec(), phone).run();
       if (gids.length) await setUserGroups(db, r.meta.last_row_id, gids);
       return json({ id: r.meta.last_row_id }, 201);
     } catch (e) {

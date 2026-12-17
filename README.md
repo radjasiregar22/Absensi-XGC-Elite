@@ -50,6 +50,14 @@ di riwayatnya. Aturan hitung:
 - Batas bulan memakai WIB (UTC+7). Bulan tanpa sesi selesai ditampilkan "belum ada sesi", bukan 0%.
 - CSV diawali BOM UTF-8 (agar Excel membaca benar) dan sel yang berawalan `=`, `+`, `-`, `@` dinetralkan.
 
+## Nomor WhatsApp dan lupa password
+- **Sign up** wajib mengisi nomor WhatsApp (08…, +62…, atau 62… diterima; disimpan sebagai `628…`). Nomor tidak harus unik (kakak-adik boleh memakai nomor orang tua yang sama). Admin boleh mengisinya (opsional) saat menambah pengguna; pengguna yang sudah ada menambahkannya sendiri di bagian "Nomor WhatsApp" (butuh password saat ini).
+- **Lupa password:** di halaman masuk → "Lupa password?" → isi username → kode 6 digit dikirim ke WhatsApp nomor yang tersimpan → isi kode dan password baru.
+- Kode berlaku 10 menit, sekali pakai, hangus setelah 5 kali salah, disimpan sebagai HMAC (bukan teks asli). Permintaan dibatasi 3 per username dan 6 per IP per jam. Jawaban permintaan selalu sama (tidak membocorkan username yang ada atau yang punya nomor). Setelah berhasil, semua sesi login lama akun itu dicabut.
+- Akun tanpa nomor tidak bisa reset sendiri; admin perlu membantu (belum ada fitur admin-reset di aplikasi).
+- **Pengirim WhatsApp** diatur lewat variabel `WA_PROVIDER` dan secret `WA_TOKEN` (lihat DEPLOY.md). Adapter `fonnte` di `src/whatsapp.js` **ditulis dari ingatan dan belum diuji ke layanan sungguhan**; cocokkan dengan dokumentasi resmi sebelum dipakai. Tanpa `WA_PROVIDER`, tidak ada kode yang dikirim.
+- Risiko: gateway WhatsApp tidak resmi yang memakai nomor biasa bisa membuat nomor itu diblokir WhatsApp (saya tidak bisa memastikan kebijakan penyedia tertentu). Nomor WhatsApp pengguna adalah data pribadi; aplikasi tidak menampilkannya di daftar mana pun.
+
 ## Belum ada (disengaja atau sisa pekerjaan)
 - Pembatalan sesi (sesi yang batal tetap dihitung; belum bisa dikeluarkan dari penyebut). Izin/sakit tidak punya lampiran (mis. surat dokter) maupun notifikasi.
 - Daftar kelas tetap (tidak bisa diubah dari aplikasi); mengubahnya butuh migrasi database.

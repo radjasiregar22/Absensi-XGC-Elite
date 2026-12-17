@@ -38,6 +38,20 @@
   <input id="p" type="password" placeholder="Password" autocomplete="current-password">
   <button id="btnLogin">Masuk</button>
   <p><a href="#" id="toSignup">Belum punya akun? Daftar</a></p>
+  <p><a href="#" id="toForgot">Lupa password?</a></p>
+</section>
+
+<section id="forgot" hidden>
+  <h2>Lupa password</h2>
+  <p><small>Kode verifikasi 6 digit dikirim ke nomor WhatsApp yang Anda isi saat mendaftar.</small></p>
+  <input id="fUser" placeholder="Username" autocomplete="username" autocapitalize="none">
+  <button id="btnForgot">Kirim kode ke WhatsApp</button>
+  <div id="forgotStep2" hidden>
+    <input id="fCode" placeholder="Kode 6 digit" inputmode="numeric" maxlength="6" autocomplete="one-time-code">
+    <input id="fPass" type="password" placeholder="Password baru (min. 8)" autocomplete="new-password">
+    <button id="btnReset">Ubah password</button>
+  </div>
+  <p><a href="#" id="forgotBack">Kembali ke halaman masuk</a></p>
 </section>
 
 <section id="setup" hidden>
@@ -55,6 +69,8 @@
   <input id="sName" placeholder="Nama lengkap" autocomplete="name">
   <input id="sUser" placeholder="Username (huruf kecil/angka)" autocomplete="username" autocapitalize="none">
   <input id="sPass" type="password" placeholder="Password (min. 8)" autocomplete="new-password">
+  <input id="sPhone" type="tel" placeholder="No. WhatsApp (contoh 081234567890)" autocomplete="tel" inputmode="tel">
+  <small>Dipakai untuk kode verifikasi jika lupa password.</small>
   <input id="sRole" type="hidden" value="member">
   <div id="sGroupWrap">
     <label for="sGroup">Kelas</label>
@@ -124,6 +140,7 @@
     <input id="nUser" placeholder="Username">
     <input id="nName" placeholder="Nama">
     <select id="nRole"><option>member</option><option>coach</option><option>admin</option></select>
+    <input id="nPhone" type="tel" placeholder="No. WhatsApp (opsional)">
     <input id="nPass" type="password" placeholder="Password (min. 8)">
     <button id="btnUser">Tambah</button>
   </section>
@@ -148,6 +165,15 @@
   <section id="absPendingBox" hidden>
     <h2>Pengajuan izin / sakit</h2>
     <ul id="absPending"></ul>
+  </section>
+
+  <section id="phoneBox">
+    <h2>Nomor WhatsApp</h2>
+    <p id="phoneState"></p>
+    <input id="mPhone" type="tel" placeholder="No. WhatsApp baru (contoh 081234567890)" autocomplete="tel">
+    <input id="mPass" type="password" placeholder="Password saat ini" autocomplete="current-password">
+    <button id="btnPhone">Simpan nomor</button>
+    <small>Dipakai untuk kode verifikasi jika lupa password.</small>
   </section>
 
   <section id="myAbsBox" hidden>
