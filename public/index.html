@@ -130,6 +130,18 @@
     Member tanpa kelas hanya dihitung untuk sesi "semua kelas".</small>
   </section>
 
+  <section id="helpBox" hidden>
+    <h2>Bantu pengguna (lupa password)</h2>
+    <label for="hUser">Member atau coach</label>
+    <select id="hUser"></select>
+    <button id="btnTemp">Buat password sementara</button>
+    <p id="hResult"></p>
+    <label for="hPhone">Nomor WhatsApp pengguna</label>
+    <input id="hPhone" type="tel" placeholder="Contoh 081234567890">
+    <button id="btnHPhone">Simpan nomor</button>
+    <small>Password sementara hanya tampil sekali dan mencabut semua sesi login pengguna itu. Berikan ke pengguna secara pribadi dan minta menggantinya di bagian "Ganti password".</small>
+  </section>
+
   <section id="approvalBox" hidden>
     <h2>Menunggu persetujuan</h2>
     <ul id="pending"></ul>
@@ -174,6 +186,13 @@
     <input id="mPass" type="password" placeholder="Password saat ini" autocomplete="current-password">
     <button id="btnPhone">Simpan nomor</button>
     <small>Dipakai untuk kode verifikasi jika lupa password.</small>
+  </section>
+
+  <section id="pwBox">
+    <h2>Ganti password</h2>
+    <input id="cOld" type="password" placeholder="Password saat ini" autocomplete="current-password">
+    <input id="cNew" type="password" placeholder="Password baru (min. 8)" autocomplete="new-password">
+    <button id="btnPw">Ganti password</button>
   </section>
 
   <section id="myAbsBox" hidden>
