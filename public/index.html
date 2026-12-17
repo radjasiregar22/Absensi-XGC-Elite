@@ -15,6 +15,21 @@
   #qr svg{width:100%;height:auto}
   #msg{font-weight:600}.err{color:#b00020}.ok{color:#0a7d2c}
   li{margin:.25rem 0}
+  ul.abs-list{list-style:none;padding:0;margin:.5rem 0}
+  li.abs{border:1px solid #ddd;border-radius:8px;padding:.6rem .7rem;margin:.5rem 0;background:#fafafa}
+  .abs-h{font-weight:700}
+  .abs-sub{color:#555;font-size:.9rem;margin:.1rem 0 .3rem}
+  .abs-note{font-size:.9rem;margin:.3rem 0;font-style:italic}
+  .pills{display:flex;flex-wrap:wrap;gap:.3rem;margin:.2rem 0}
+  .pill{display:inline-block;padding:.1rem .55rem;border-radius:999px;font-size:.8rem;font-weight:600;background:#e6e6e6;color:#333}
+  .pill.wait{background:#fff1cc;color:#7a5800}.pill.ok{background:#d9f2e0;color:#0a6b27}.pill.no{background:#fadadd;color:#a1122a}
+  .actions{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.5rem}
+  .actions button,.actions .btn{width:auto;margin:0;padding:.35rem .75rem;font-size:.9rem;border:1px solid #888;border-radius:6px;background:#efefef;color:#000;text-decoration:none;line-height:1.3}
+  .actions .danger{border-color:#c33;color:#a1122a}
+  .pick{display:flex;align-items:center;gap:.6rem;margin:.2rem 0}
+  .pick button{width:auto;margin:0;flex:none}
+  .pick small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+  .hint{color:#555;display:block;margin:.3rem 0 .6rem}
   .chk{display:inline-flex;align-items:center;gap:.3rem;margin:.2rem .8rem .2rem 0;font-weight:400}
   .chk input{width:auto;margin:0}
   label{display:block;margin-top:.4rem;font-size:.9rem;font-weight:600}
@@ -182,20 +197,19 @@
     <label for="aKind">Jenis</label>
     <select id="aKind"><option value="izin">Izin</option><option value="sakit">Sakit</option></select>
     <input id="aNote" placeholder="Alasan (opsional)" maxlength="200">
-    <label for="aProof">Bukti (opsional): foto surat dokter atau PDF</label>
+    <label for="btnPickProof">Bukti (opsional)</label>
     <input id="aProof" type="file" accept="image/*,application/pdf" hidden>
-    <button type="button" id="btnPickProof">Pilih foto / PDF</button>
-    <small id="aProofName" style="display:block;margin:.2rem 0">Belum ada file dipilih</small>
-    <small>Foto dikecilkan otomatis. PDF maksimal 700 KB. Bukti hanya dilihat pengaju, coach/admin yang menyetujui.</small>
+    <div class="pick"><button type="button" id="btnPickProof">Pilih foto / PDF</button><small id="aProofName">Belum ada file</small></div>
+    <small class="hint">Foto dikecilkan otomatis, PDF maks. 700 KB. Hanya dilihat pengaju, coach, dan admin.</small>
     <button id="btnAbs">Ajukan</button>
     <small id="aHint"></small>
     <h3>Status pengajuan</h3>
-    <ul id="aList"></ul>
+    <ul id="aList" class="abs-list"></ul>
   </section>
 
   <section id="absPendingBox" hidden>
     <h2>Pengajuan izin / sakit</h2>
-    <ul id="absPending"></ul>
+    <ul id="absPending" class="abs-list"></ul>
   </section>
 
   <section id="phoneBox">
@@ -216,7 +230,7 @@
 
   <section id="myAbsBox" hidden>
     <h2>Status izin / sakit saya</h2>
-    <ul id="myAbs"></ul>
+    <ul id="myAbs" class="abs-list"></ul>
   </section>
 
   <section id="histBox" hidden>
