@@ -47,6 +47,7 @@ di riwayatnya. Aturan hitung:
 - Hanya sesi yang berakhir **setelah akun aktif** yang dihitung (waktu akun dibuat admin, atau disetujui admin untuk sign up). Pendaftar yang baru bergabung tengah bulan tidak dirugikan.
 - **Penyebut mengikuti kelas:** sebuah sesi dihitung untuk seseorang bila sesi itu tidak menarget kelas mana pun, atau kelasnya beririsan dengan kelas orang tersebut. Kehadiran di sesi kelas lain tidak ikut dihitung (persen tidak bisa melebihi 100%).
 - Laporan bisa difilter per kelas, dan CSV memuat kolom Kelas.
+- **Waktu check-in (WIB):** di layar, tiap orang punya daftar "Waktu check-in" yang bisa dibuka (tanggal, jam, nama sesi). Ada dua CSV: **rekap** (satu baris per orang, kolom terakhir berisi semua waktu check-in dipisah `;`) dan **detail** (satu baris per check-in: nama, peran, kelas, sesi, tanggal sesi, waktu check-in, jarak). Yang tercantum adalah check-in yang dihitung sebagai "hadir" pada laporan itu, jadi check-in pada sesi yang belum selesai belum muncul. Admin tidak ikut karena admin tidak bisa check-in (hanya member dan coach).
 - Batas bulan memakai WIB (UTC+7). Bulan tanpa sesi selesai ditampilkan "belum ada sesi", bukan 0%.
 - CSV diawali BOM UTF-8 (agar Excel membaca benar) dan sel yang berawalan `=`, `+`, `-`, `@` dinetralkan.
 
