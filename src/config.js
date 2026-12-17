@@ -6,7 +6,7 @@ export const config = {
   sessionTtlSec: 12 * 3600,
   loginMaxFails: 5,
   loginWindowSec: 15 * 60,
-  selfSignupRoles: ['member'], // coach/admin hanya dibuat admin
+  selfSignupRoles: ['member', 'staff'], // coach/admin hanya dibuat admin
   signupMaxPerHour: 5,                   // per IP
   absenceDaysAfter: 7,                   // izin/sakit boleh diajukan sampai 7 hari setelah sesi selesai
   absenceNoteMax: 200,

@@ -58,7 +58,7 @@ async function init() {
   show('forgot', !me && showForgot && !setup); show('app', !!me);
   if (!me) return;
   $('phoneState').textContent = me.has_phone ? 'Nomor sudah tersimpan. Isi di bawah untuk menggantinya.' : 'Belum ada nomor. Tambahkan agar bisa reset password lewat WhatsApp.';
-  $('who').textContent = me.name; $('role').textContent = me.role;
+  $('who').textContent = me.name; $('role').textContent = me.staff ? 'staff' : me.role;
   const staff = ['admin', 'coach'].includes(me.role);
   show('scanBox', ['member', 'coach'].includes(me.role));
   show('coachBox', staff); show('adminBox', me.role === 'admin'); show('approvalBox', me.role === 'admin'); show('helpBox', me.role === 'admin'); show('leaveBox', me.role === 'admin');
@@ -94,7 +94,7 @@ async function loadUsers() {
   const label = (u) => Object.assign(opt(u), { textContent: `${u.name} (${u.username}, ${u.role})` });
   $('lUser').replaceChildren(...active.map(label)); $('lOff').replaceChildren(...off.map(label));
   restore('lUser', keepL); restore('lOff', keepO);
-  classUsers = active.filter((u) => ['member', 'coach'].includes(u.role));
+  classUsers = active.filter((u) => ['member', 'staff', 'coach'].includes(u.role));
   const keep = $('kUser').value;
   $('kUser').replaceChildren(...classUsers.map((u) => Object.assign(opt(u), { textContent: `${u.name} (${u.role}${u.groups ? ', ' + u.groups : ', tanpa kelas'})` })));
   restore('kUser', keep);
@@ -265,6 +265,7 @@ $('btnLogin').onclick = async () => {
   try { await api('/login', { username: $('u').value, password: $('p').value }); say(''); $('p').value = ''; init(); }
   catch (e) { say(e.message); }
 };
+$('sRole').onchange = () => show('sGroupWrap', $('sRole').value === 'member');
 $('toSignup').onclick = (e) => { e.preventDefault(); showSignup = true; say(''); init(); };
 $('toLogin').onclick = (e) => { e.preventDefault(); showSignup = false; say(''); init(); };
 $('btnSignup').onclick = async () => {

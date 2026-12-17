@@ -71,13 +71,14 @@
   <input id="sPass" type="password" placeholder="Password (min. 8)" autocomplete="new-password">
   <input id="sPhone" type="tel" placeholder="No. WhatsApp (contoh 081234567890)" autocomplete="tel" inputmode="tel">
   <small>Dipakai untuk kode verifikasi jika lupa password.</small>
-  <input id="sRole" type="hidden" value="member">
+  <label for="sRole">Daftar sebagai</label>
+  <select id="sRole"><option value="member">Member (pemain)</option><option value="staff">Staff (pengurus)</option></select>
   <div id="sGroupWrap">
     <label for="sGroup">Kelas</label>
     <select id="sGroup"></select>
   </div>
   <button id="btnSignup">Daftar</button>
-  <small>Akun aktif setelah disetujui admin.</small>
+  <small>Akun aktif setelah disetujui admin. Coach dan admin dibuat oleh admin.</small>
   <p><a href="#" id="toLogin">Sudah punya akun? Masuk</a></p>
 </section>
 
@@ -164,7 +165,7 @@
     <h2>Tambah pengguna</h2>
     <input id="nUser" placeholder="Username">
     <input id="nName" placeholder="Nama">
-    <select id="nRole"><option>member</option><option>coach</option><option>admin</option></select>
+    <select id="nRole"><option>member</option><option>staff</option><option>coach</option><option>admin</option></select>
     <input id="nPhone" type="tel" placeholder="No. WhatsApp (opsional)">
     <input id="nPass" type="password" placeholder="Password (min. 8)">
     <button id="btnUser">Tambah</button>
