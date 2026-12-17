@@ -113,15 +113,18 @@ async function loadReport() {
   const month = $('rMonth').value || thisMonth();
   const q = `month=${encodeURIComponent(month)}${$('rGroup').value ? '&group=' + $('rGroup').value : ''}`;
   $('csvLink').href = `/api/reports/monthly?${q}&format=csv`;
-  $('csvDetailLink').href = `/api/reports/monthly?${q}&format=csv&detail=1`;
   try {
     const { rows } = await api(`/reports/monthly?${q}`);
     fill('report', rows.length ? rows.map((r) => {
       const item = li(`${r.name} (${r.role}${r.groups ? ', ' + r.groups : ''}) — ${pct(r)}`);
-      if (r.checkins.length) {
+      if (r.sessions.length) {
         const d = document.createElement('details');
-        d.append(Object.assign(document.createElement('summary'), { textContent: `Waktu check-in (${r.checkins.length})` }),
-          ...r.checkins.map((c) => Object.assign(document.createElement('div'), { textContent: `${wibTime(c.checked_at)} WIB — ${c.title}` })));
+        d.append(Object.assign(document.createElement('summary'), { textContent: `Detail sesi (${r.sessions.length})` }),
+          ...r.sessions.map((x) => Object.assign(document.createElement('div'), {
+            textContent: x.status === 'hadir'
+              ? `${wibTime(x.checked_at)} WIB — ${x.title}: hadir (${x.distance_m} m)`
+              : `${wibTime(x.starts_at).slice(0, 10)} — ${x.title}: ${x.status}`,
+          })));
         item.append(d);
       }
       return item;

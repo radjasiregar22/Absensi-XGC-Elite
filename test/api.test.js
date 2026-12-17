@@ -236,27 +236,25 @@ test('CSV: header, BOM, dan injeksi rumus dinetralkan', async () => {
   assert.ok(text.includes('budi,member,,2,0,0,1,3,66.7'), text);
 });
 
-test('laporan: waktu check-in (WIB) di JSON, CSV rekap, dan CSV detail per check-in', async () => {
+test('laporan: semua detail sesi (hadir/izin/sakit/alpa dengan tanggal dan jam WIB) ada di JSON dan satu CSV', async () => {
   const a = await adminLogin('30.0.0.11');
   const rows = (await call('/api/reports/monthly?month=2026-01', { cookie: a.cookie })).data.rows;
   const budi = rows.find((x) => x.id === 2);
-  assert.equal(budi.checkins.length, budi.attended);                                   // sama dengan jumlah "hadir"
-  assert.deepEqual(budi.checkins.map((c) => c.checked_at), [wib(2026, 1, 1, 1), wib(2026, 1, 1, 1)]);
-  const get = async (q) => { const r = await worker.fetch(new Request(`https://x.test/api/reports/monthly?month=2026-01&format=csv${q}`,
+  const hadir = budi.sessions.filter((x) => x.status === 'hadir');
+  assert.equal(hadir.length, budi.attended);                                            // sama dengan angka "Hadir"
+  assert.deepEqual(hadir.map((x) => x.checked_at), [wib(2026, 1, 1, 1), wib(2026, 1, 1, 1)]);
+  assert.equal(budi.sessions.filter((x) => x.status === 'alpa').length, budi.alpa);
+  assert.equal(budi.sessions.length, budi.total);
+  const get = async (q = '') => { const r = await worker.fetch(new Request(`https://x.test/api/reports/monthly?month=2026-01&format=csv${q}`,
     { headers: { Cookie: a.cookie, 'CF-Connecting-IP': '30.0.0.11' } }), env); return [r, await r.text()]; };
-  const [r1, rekap] = await get('');
-  assert.ok(rekap.split('\r\n')[0].endsWith(',Persen,Waktu check-in (WIB)'));
-  assert.ok(rekap.includes('budi,member,,2,0,0,1,3,66.7,2026-01-01 01:00; 2026-01-01 01:00'), rekap);
-  const [r2, detail] = await get('&detail=1');
-  assert.match(r2.headers.get('content-disposition'), /kehadiran-detail-2026-01\.csv/);
-  const lines = detail.replace(/^\ufeff/, '').split('\r\n');
-  assert.equal(lines[0], 'Nama,Peran,Kelas,Sesi,Tanggal sesi (WIB),Waktu check-in (WIB),Jarak (m)');
-  const mine = lines.filter((l) => l.startsWith('budi,member'));
-  assert.equal(mine.length, 2);
-  assert.ok(mine.every((l) => l.endsWith(',2026-01-01 01:00,10')), mine.join('|'));
-  assert.ok(mine[0].includes('2026-01-01 00:30') && mine[1].includes('2026-01-15 10:00'), mine.join('|')); // tanggal sesi WIB
+  const [r1, csv] = await get();
+  assert.match(r1.headers.get('content-disposition'), /laporan-2026-01\.csv/);
+  assert.ok(csv.split('\r\n')[0].endsWith(',Persen,Waktu check-in (WIB),Sesi alpa,Sesi izin,Sesi sakit'));
+  const line = csv.split('\r\n').find((l) => l.startsWith('budi,member'));
+  assert.ok(line.includes(',2,0,0,1,3,66.7,2026-01-01 01:00 Sesi 101 (10 m); 2026-01-01 01:00 Sesi 102 (10 m),2026-01-20 Sesi 103,,'), line);
+  assert.ok(!csv.includes('detail'));
   const m = await login('budi', '30.0.0.12');
-  assert.equal((await call('/api/reports/monthly?month=2026-01&format=csv&detail=1', { cookie: m.cookie })).status, 403);
+  assert.equal((await call('/api/reports/monthly?month=2026-01&format=csv', { cookie: m.cookie })).status, 403);
 });
 
 // ---- Kelompok kelas ----
