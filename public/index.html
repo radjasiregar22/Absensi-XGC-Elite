@@ -183,7 +183,9 @@
     <select id="aKind"><option value="izin">Izin</option><option value="sakit">Sakit</option></select>
     <input id="aNote" placeholder="Alasan (opsional)" maxlength="200">
     <label for="aProof">Bukti (opsional): foto surat dokter atau PDF</label>
-    <input id="aProof" type="file" accept="image/*,application/pdf">
+    <input id="aProof" type="file" accept="image/*,application/pdf" hidden>
+    <button type="button" id="btnPickProof">Pilih foto / PDF</button>
+    <small id="aProofName" style="display:block;margin:.2rem 0">Belum ada file dipilih</small>
     <small>Foto dikecilkan otomatis. PDF maksimal 700 KB. Bukti hanya dilihat pengaju, coach/admin yang menyetujui.</small>
     <button id="btnAbs">Ajukan</button>
     <small id="aHint"></small>

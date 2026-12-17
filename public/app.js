@@ -392,6 +392,9 @@ $('btnSetup').onclick = async () => {
 };
 window.addEventListener('hashchange', init);
 $('aWho').onchange = loadAbsSessions;
+const showProofName = () => { $('aProofName').textContent = $('aProof').files[0]?.name ?? 'Belum ada file dipilih'; };
+$('btnPickProof').onclick = () => $('aProof').click();
+$('aProof').onchange = showProofName;
 $('btnAbs').onclick = async () => {
   try {
     if (!$('aSession').value) throw new Error('Tidak ada sesi yang bisa dipilih');
@@ -402,7 +405,7 @@ $('btnAbs').onclick = async () => {
     if (f) {
       try { await uploadProof(r.id, f); msg += '. Bukti terunggah'; }
       catch (e) { msg += `. Bukti GAGAL diunggah (${e.message}); unggah ulang dari daftar di bawah`; }
-      $('aProof').value = '';
+      $('aProof').value = ''; showProofName();
     }
     say(msg, true);
     loadAbsSessions(); loadAbsPending();
