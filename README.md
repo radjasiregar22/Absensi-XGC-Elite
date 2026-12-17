@@ -11,9 +11,9 @@ npm test
 ```
 
 ## Alur MVP
-1. **Sign up:** member dan parent mendaftar sendiri dari halaman login. Akun berstatus *menunggu* sampai admin menyetujui
+1. **Sign up:** member mendaftar sendiri dari halaman login. Akun berstatus *menunggu* sampai admin menyetujui
    (tidak bisa login sebelum itu). Coach dan admin hanya dibuat admin. Pendaftaran dibatasi 5 per IP per jam.
-2. Admin login, menyetujui/menolak pendaftar, menambah coach, dan menautkan parent ke member (form di halaman admin).
+2. Admin login, menyetujui/menolak pendaftar, dan menambah coach.
 3. Coach/admin membuat sesi latihan (lokasi diambil dari GPS HP, radius 200 m) dan membuka QR-nya.
    QR berganti tiap 30 detik (token HMAC per sesi).
 4. Member/coach scan QR. Server memeriksa: QR valid, dalam jadwal, akurasi GPS ≤ 100 m,
@@ -23,14 +23,14 @@ npm test
 ## Kelompok kelas
 Ada 13 kelas tetap: Kelas Akademi, KU8, KU9, KU10, KU11, KU12, KU13, KU14, KU15, KU16, KU17, KU18, KU19-23.
 
-- **Sign up:** member wajib memilih kelas; parent tidak (kelas anak ditentukan admin). Admin melihat kelas pilihan pendaftar saat menyetujui dan bisa mengubahnya di bagian "Kelas anggota".
+- **Sign up:** member wajib memilih kelas. Admin melihat kelas pilihan pendaftar saat menyetujui dan bisa mengubahnya di bagian "Kelas anggota".
 - **Member dan coach boleh di lebih dari satu kelas.** Admin menetapkan kelas lewat bagian "Kelas anggota" atau saat membuat akun.
 - **Sesi** boleh menarget satu atau beberapa kelas (mis. KU13 + KU14). Sesi **tanpa kelas = untuk semua kelas**.
 - **Absen:** member hanya bisa absen di sesi yang menarget salah satu kelasnya, atau sesi tanpa kelas. Coach dan admin tidak dibatasi.
 - **Konsekuensi:** member tanpa kelas hanya bisa absen di sesi "semua kelas". Setelah fitur ini aktif, tetapkan kelas semua anggota lama sebelum membuat sesi berkelas.
 
 ## Izin dan sakit
-- **Pengajuan:** member mengajukan untuk dirinya, parent untuk anak yang tertaut, coach untuk dirinya. Pilih sesi, jenis (izin/sakit), dan alasan (opsional, maks. 200 karakter). Status awal **menunggu persetujuan**.
+- **Pengajuan:** member mengajukan untuk dirinya, coach untuk dirinya. Pilih sesi, jenis (izin/sakit), dan alasan (opsional, maks. 200 karakter). Status awal **menunggu persetujuan**.
 - **Pencatatan langsung:** coach/admin mencatat untuk orang lain (mis. kabar dari orang tua lewat WhatsApp) dan langsung **disetujui**.
 - **Persetujuan:** admin boleh memutuskan semua pengajuan; coach hanya pengajuan **member** (bukan miliknya sendiri atau coach lain). Pengajuan coach hanya diputuskan admin.
 - **Batas waktu:** sesi harus untuk kelas orang tersebut, dan bisa diajukan sampai **7 hari setelah sesi selesai** (laporan terlambat diperbolehkan).
@@ -41,7 +41,7 @@ Ada 13 kelas tetap: Kelas Akademi, KU8, KU9, KU10, KU11, KU12, KU13, KU14, KU15,
 
 ## Laporan kehadiran bulanan
 Admin dan coach: bagian "Laporan kehadiran bulanan" (pilih bulan, unduh CSV). Member melihat ringkasan bulan ini
-di riwayatnya; parent melihat ringkasan tiap anak. Aturan hitung:
+di riwayatnya. Aturan hitung:
 
 - **Persen = sesi yang dihadiri ÷ sesi yang sudah selesai pada bulan itu**, dibulatkan 1 desimal. Sesi yang masih berlangsung belum dihitung.
 - Hanya sesi yang berakhir **setelah akun aktif** yang dihitung (waktu akun dibuat admin, atau disetujui admin untuk sign up). Pendaftar yang baru bergabung tengah bulan tidak dirugikan.
@@ -59,3 +59,6 @@ di riwayatnya; parent melihat ringkasan tiap anak. Aturan hitung:
 - Pembatas login: 5 gagal per IP+username → blokir 15 menit (disimpan di D1).
 - Deteksi fake GPS: tidak mungkin dijamin dari web; QR berganti dan radius hanya mengurangi risiko.
 - Batas 100 m akurasi GPS adalah tebakan awal, perlu dituning di lapangan.
+
+## Catatan: peran parent dihapus
+Peran *parent* (orang tua) dan penautan parent–member sudah dihapus dari aplikasi karena membingungkan. Tabel `parent_links` dan akun berperan parent yang sudah ada tetap di database (tidak dihapus), tetapi akun itu tidak bisa lagi memakai aplikasi.
