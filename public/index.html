@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" type="image/png" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
 <title>Absensi XGC Elite</title>
 <style>
   body{font-family:system-ui,sans-serif;max-width:480px;margin:0 auto;padding:1rem;line-height:1.4}
@@ -17,10 +19,17 @@
   .chk input{width:auto;margin:0}
   label{display:block;margin-top:.4rem;font-size:.9rem;font-weight:600}
   input[type=datetime-local]{display:block;width:100%;max-width:100%;min-width:0;min-height:2.6rem;-webkit-appearance:none;appearance:none}
+  header{text-align:center}
+  #logo{display:block;margin:0 auto;width:170px;max-width:60%;height:auto}
+  #logo.small{width:64px}
+  header h1{margin:.4rem 0}
 </style>
 </head>
 <body>
+<header>
+<img id="logo" src="/logo.jpg" alt="Logo XGC Elite Basketball Bandung" width="170" height="180">
 <h1>Absensi XGC Elite</h1>
+</header>
 <p id="msg" role="status"></p>
 
 <section id="login" hidden>

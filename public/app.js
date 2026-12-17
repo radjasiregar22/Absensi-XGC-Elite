@@ -51,6 +51,7 @@ async function init() {
   loadGroups();
   try { me = await api('/me'); } catch { me = null; }
   const setup = location.hash === '#setup';
+  $('logo').classList.toggle('small', !!me);
   show('setup', !me && setup);
   show('login', !me && !showSignup && !setup); show('signup', !me && showSignup && !setup); show('app', !!me);
   if (!me) return;
