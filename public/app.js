@@ -61,9 +61,7 @@ async function init() {
   show('coachBox', staff); show('adminBox', me.role === 'admin'); show('approvalBox', me.role === 'admin');
   if (me.role === 'admin') loadUsers();
   show('histBox', ['member', 'coach'].includes(me.role));
-  show('parentBox', me.role === 'parent');
-  if (me.role === 'parent') loadChildren();
-  show('absBox', true); show('absPendingBox', staff);
+  show('myAbsBox', ['member', 'coach'].includes(me.role)); show('absBox', true); show('absPendingBox', staff);
   loadAbsence(); if (staff) loadAbsPending();
   show('reportBox', staff); show('classBox', me.role === 'admin');
   if (staff) { defaultTimes(); loadTrainings(); $('rMonth').value ||= thisMonth(); loadReport(); }
@@ -85,8 +83,6 @@ async function loadUsers() {
   }) : [li('Tidak ada')]);
   const opt = (u) => Object.assign(document.createElement('option'), { value: u.id, textContent: `${u.name} (${u.username})` });
   const active = users.filter((u) => u.status === 'active');
-  $('lnParent').replaceChildren(...active.filter((u) => u.role === 'parent').map(opt));
-  $('lnMember').replaceChildren(...active.filter((u) => u.role === 'member').map(opt));
   classUsers = active.filter((u) => ['member', 'coach'].includes(u.role));
   const keep = $('kUser').value;
   $('kUser').replaceChildren(...classUsers.map((u) => Object.assign(opt(u), { textContent: `${u.name} (${u.role}${u.groups ? ', ' + u.groups : ', tanpa kelas'})` })));
@@ -122,15 +118,23 @@ async function loadAbsence() {
   try {
     let people = [];
     if (me.role === 'member') people = [{ id: me.id, name: me.name }];
-    else if (me.role === 'parent') people = await api('/children');
     else people = (await api('/members')).map((u) => ({ id: u.id, name: `${u.name} (${u.role}${u.groups ? ', ' + u.groups : ''})` }));
     const keep = who.value;
     who.replaceChildren(...people.map((u) => Object.assign(document.createElement('option'), { value: u.id, textContent: u.name })));
     if (keep && people.some((u) => String(u.id) === keep)) who.value = keep;
+    else if (people.some((u) => u.id === me.id)) who.value = me.id; // coach/admin: default ke diri sendiri
   } catch (e) { say(e.message); }
   loadAbsSessions();
 }
+async function loadMyAbsences() {
+  if (!['member', 'coach'].includes(me?.role)) return;
+  try {
+    const rows = await api('/absences/mine');
+    fill('myAbs', rows.length ? rows.map((x) => li(`${x.title} — ${fmt(x.starts_at)}: ${x.kind}, ${STATUS_ID[x.status]}${x.note ? ' ("' + x.note + '")' : ''}`)) : [li('Belum ada pengajuan')]);
+  } catch (e) { say(e.message); }
+}
 async function loadAbsSessions() {
+  loadMyAbsences();
   const uid = $('aWho').value;
   if (!uid) { fill('aSession', []); fill('aList', [li('Belum ada anggota')]); return; }
   try {
@@ -175,25 +179,6 @@ async function loadHistory() {
   api('/summary/me').then((r) => { $('mySummary').textContent = `Bulan ini: ${pct(r)}`; }).catch(() => {});
   const rows = await api('/attendance/me');
   fill('hist', rows.map((r) => li(`${r.title} — ${fmt(r.checked_at)} (${r.distance_m} m)`)));
-}
-
-async function loadChildren() {
-  const kids = await api('/children');
-  if (!kids.length) { fill('children', [li('Belum ada anak yang ditautkan. Hubungi admin.')]); return; }
-  fill('children', kids.map((k) => {
-    const item = li(k.name + ' ');
-    const b = Object.assign(document.createElement('button'), { textContent: 'Lihat absensi' });
-    b.style.width = 'auto';
-    b.onclick = async () => {
-      try {
-        api(`/children/${k.id}/summary`).then((r) => { $('childSummary').textContent = `Bulan ini: ${pct(r)}`; }).catch(() => {});
-        const rows = await api(`/children/${k.id}/attendance`);
-        $('childTitle').hidden = false; $('childTitle').textContent = `Riwayat ${k.name}`;
-        fill('childHist', rows.length ? rows.map((r) => li(`${r.title} — ${fmt(r.checked_at)}`)) : [li('Belum ada absensi')]);
-      } catch (e) { say(e.message); }
-    };
-    item.append(b); return item;
-  }));
 }
 
 async function loadTrainings() {
@@ -262,12 +247,6 @@ $('btnSignup').onclick = async () => {
     say('Pendaftaran terkirim. Tunggu persetujuan admin sebelum masuk.', true);
   } catch (e) { say(e.message); }
 };
-$('btnLink').onclick = async () => {
-  try {
-    await api('/parent-links', { parent_id: Number($('lnParent').value), member_id: Number($('lnMember').value) });
-    say('Tertaut', true);
-  } catch (e) { say(e.message); }
-};
 $('btnSetup').onclick = async () => {
   try {
     await api('/setup', { setup_key: $('xKey').value, name: $('xName').value, username: $('xUser').value, password: $('xPass').value });
@@ -289,7 +268,6 @@ $('btnAbs').onclick = async () => {
 $('rMonth').onchange = loadReport;
 $('rGroup').onchange = loadReport;
 $('kUser').onchange = showUserGroups;
-$('sRole').onchange = () => show('sGroupWrap', $('sRole').value === 'member');
 $('btnGroups').onclick = async () => {
   try {
     if (!$('kUser').value) throw new Error('Pilih anggota dulu');

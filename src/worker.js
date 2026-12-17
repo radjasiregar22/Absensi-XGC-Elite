@@ -5,7 +5,7 @@ import { makeToken } from './qrtoken.js';
 import { checkIn, HttpError } from './checkin.js';
 import { validCoord } from './geo.js';
 
-const ROLES = ['admin', 'coach', 'member', 'parent'];
+const ROLES = ['admin', 'coach', 'member'];
 const json = (data, status = 200, headers = {}) =>
   new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...headers } });
 const cookieOf = (req, name) =>
@@ -112,10 +112,6 @@ async function absenceTarget(db, user, userIdParam) {
   if (user.role === 'member') {
     if (userIdParam != null && Number(userIdParam) !== user.id) throw new HttpError(403, 'Tidak diizinkan');
     id = user.id;
-  } else if (user.role === 'parent') {
-    id = Number(userIdParam);
-    if (!Number.isInteger(id) || !await db.prepare('SELECT 1 x FROM parent_links WHERE parent_id=? AND member_id=?').bind(user.id, id).first())
-      throw new HttpError(403, 'Tidak diizinkan');
   } else if (isStaff(user)) {
     id = userIdParam == null ? user.id : Number(userIdParam);
     if (!Number.isInteger(id)) throw new HttpError(400, 'user_id tidak valid');
@@ -194,13 +190,13 @@ async function route(req, env, url, user) {
     const uname = typeof username === 'string' ? username.trim().toLowerCase() : '';
     if (!/^[a-z0-9._-]{3,30}$/.test(uname)) throw new HttpError(400, 'Username 3–30 karakter: huruf kecil, angka, titik, strip, garis bawah');
     if (typeof name !== 'string' || !name.trim() || name.trim().length > 60) throw new HttpError(400, 'Nama wajib diisi (maks. 60 karakter)');
-    if (!config.selfSignupRoles.includes(role)) throw new HttpError(400, 'Pendaftaran mandiri hanya untuk member atau parent');
+    if (!config.selfSignupRoles.includes(role)) throw new HttpError(400, 'Pendaftaran mandiri hanya untuk member');
     if (typeof password !== 'string' || password.length < 8 || password.length > 200) throw new HttpError(400, 'Password minimal 8 karakter');
     const key = `signup|${req.headers.get('CF-Connecting-IP') ?? 'unknown'}`;
     if (await limited(db, key, config.signupMaxPerHour, 3600)) throw new HttpError(429, 'Terlalu banyak pendaftaran dari jaringan ini. Coba lagi nanti.');
-    // Member wajib memilih kelas; parent tidak (kelas anak ditentukan admin).
-    const gids = role === 'member' ? await validGroupIds(db, [group_id]) : [];
-    if (role === 'member' && !gids.length) throw new HttpError(400, 'Pilih kelas');
+    // Member wajib memilih kelas.
+    const gids = await validGroupIds(db, [group_id]);
+    if (!gids.length) throw new HttpError(400, 'Pilih kelas');
     await hit(db, key, 3600);
     let id;
     try {
@@ -221,7 +217,7 @@ async function route(req, env, url, user) {
   if (m === 'GET' && p === '/api/users') {
     need(user, 'admin');
     const rows = (await db.prepare(`SELECT u.id, u.username, u.name, u.role, u.status, ${GROUP_NAMES_OF_USER} AS groups, ${GROUP_IDS_OF_USER} AS gids
-      FROM users u WHERE u.role IN ('member','parent','coach') ORDER BY u.status DESC, u.name LIMIT 500`).all()).results;
+      FROM users u WHERE u.role IN ('member','coach') ORDER BY u.status DESC, u.name LIMIT 500`).all()).results;
     return json(rows.map(({ gids, ...r }) => ({ ...r, group_ids: idList(gids) })));
   }
   let a;
@@ -261,16 +257,6 @@ async function route(req, env, url, user) {
       throw e;
     }
   }
-  if (m === 'POST' && p === '/api/parent-links') {
-    need(user, 'admin');
-    const { parent_id, member_id } = body;
-    const r = await db.prepare('SELECT (SELECT role FROM users WHERE id=?) p, (SELECT role FROM users WHERE id=?) m')
-      .bind(parent_id ?? null, member_id ?? null).first();
-    if (r.p !== 'parent' || r.m !== 'member') throw new HttpError(400, 'Pasangan parent/member tidak valid');
-    await db.prepare('INSERT OR IGNORE INTO parent_links VALUES (?,?)').bind(parent_id, member_id).run();
-    return json({ ok: true }, 201);
-  }
-
   if (m === 'POST' && p === '/api/trainings') {
     need(user, 'admin', 'coach');
     const { title, lat, lng, radius_m = config.maxRadiusM, starts_at, ends_at } = body;
@@ -352,7 +338,7 @@ async function route(req, env, url, user) {
     return json(rows);
   }
   if (m === 'GET' && p === '/api/absence-options') {
-    need(user, 'member', 'parent', 'coach', 'admin');
+    need(user, 'member', 'coach', 'admin');
     const target = await absenceTarget(db, user, url.searchParams.get('user_id'));
     const now = nowSec();
     const rows = (await db.prepare(`SELECT t.id, t.title, t.starts_at, t.ends_at,
@@ -365,8 +351,14 @@ async function route(req, env, url, user) {
       .bind(target.id, now - config.absenceDaysAfter * 86400, now + 30 * 86400).all()).results;
     return json({ user: { id: target.id, name: target.name }, sessions: rows });
   }
+  if (m === 'GET' && p === '/api/absences/mine') { // status izin/sakit milik pemanggil sendiri
+    need(user, 'member', 'coach');
+    return json((await db.prepare(`SELECT ab.id, ab.kind, ab.status, ab.note, t.title, t.starts_at
+      FROM absences ab JOIN trainings t ON t.id=ab.training_id WHERE ab.user_id=? ORDER BY t.starts_at DESC LIMIT 100`)
+      .bind(user.id).all()).results);
+  }
   if (m === 'POST' && p === '/api/absences') {
-    need(user, 'member', 'parent', 'coach', 'admin');
+    need(user, 'member', 'coach', 'admin');
     const { training_id, kind, note = '' } = body;
     if (!KINDS.includes(kind)) throw new HttpError(400, 'Jenis harus izin atau sakit');
     if (!Number.isInteger(training_id)) throw new HttpError(400, 'Pilih sesi');
@@ -400,7 +392,7 @@ async function route(req, env, url, user) {
   }
   let ab;
   if (m === 'POST' && (ab = p.match(/^\/api\/absences\/(\d+)\/(decide|cancel)$/))) {
-    need(user, 'member', 'parent', 'coach', 'admin');
+    need(user, 'member', 'coach', 'admin');
     const row = await db.prepare(`SELECT ab.id, ab.status, ab.created_by, u.id AS uid, u.role AS urole FROM absences ab
       JOIN users u ON u.id=ab.user_id WHERE ab.id=?`).bind(Number(ab[1])).first();
     if (!row) throw new HttpError(404, 'Tidak ditemukan');
@@ -421,26 +413,6 @@ async function route(req, env, url, user) {
     return json({ ok: true });
   }
 
-  if (m === 'GET' && p === '/api/children') {
-    need(user, 'parent');
-    return json((await db.prepare(`SELECT u.id, u.name FROM parent_links l JOIN users u ON u.id=l.member_id
-      WHERE l.parent_id=?`).bind(user.id).all()).results);
-  }
-  if (m === 'GET' && (g = p.match(/^\/api\/children\/(\d+)\/summary$/))) {
-    need(user, 'parent');
-    const id = Number(g[1]);
-    if (!await db.prepare('SELECT 1 x FROM parent_links WHERE parent_id=? AND member_id=?').bind(user.id, id).first())
-      throw new HttpError(403, 'Tidak diizinkan');
-    const month = monthParam(url);
-    return json({ month, ...(await monthlyReport(db, month, id))[0] });
-  }
-  if (m === 'GET' && (g = p.match(/^\/api\/children\/(\d+)\/attendance$/))) {
-    need(user, 'parent');
-    const id = Number(g[1]);
-    if (!await db.prepare('SELECT 1 x FROM parent_links WHERE parent_id=? AND member_id=?').bind(user.id, id).first())
-      throw new HttpError(403, 'Tidak diizinkan');
-    return json((await db.prepare(HISTORY).bind(id).all()).results);
-  }
   throw new HttpError(404, 'Tidak ditemukan');
 }
 

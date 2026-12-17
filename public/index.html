@@ -55,7 +55,7 @@
   <input id="sName" placeholder="Nama lengkap" autocomplete="name">
   <input id="sUser" placeholder="Username (huruf kecil/angka)" autocomplete="username" autocapitalize="none">
   <input id="sPass" type="password" placeholder="Password (min. 8)" autocomplete="new-password">
-  <select id="sRole"><option value="member">Member</option><option value="parent">Orang tua (parent)</option></select>
+  <input id="sRole" type="hidden" value="member">
   <div id="sGroupWrap">
     <label for="sGroup">Kelas</label>
     <select id="sGroup"></select>
@@ -117,19 +117,13 @@
   <section id="approvalBox" hidden>
     <h2>Menunggu persetujuan</h2>
     <ul id="pending"></ul>
-    <h3>Tautkan parent ke member</h3>
-    <label for="lnParent">Parent</label>
-    <select id="lnParent"></select>
-    <label for="lnMember">Member</label>
-    <select id="lnMember"></select>
-    <button id="btnLink">Tautkan</button>
   </section>
 
   <section id="adminBox" hidden>
     <h2>Tambah pengguna</h2>
     <input id="nUser" placeholder="Username">
     <input id="nName" placeholder="Nama">
-    <select id="nRole"><option>member</option><option>parent</option><option>coach</option><option>admin</option></select>
+    <select id="nRole"><option>member</option><option>coach</option><option>admin</option></select>
     <input id="nPass" type="password" placeholder="Password (min. 8)">
     <button id="btnUser">Tambah</button>
   </section>
@@ -156,12 +150,9 @@
     <ul id="absPending"></ul>
   </section>
 
-  <section id="parentBox" hidden>
-    <h2>Anak saya</h2>
-    <ul id="children"></ul>
-    <h3 id="childTitle" hidden></h3>
-    <p id="childSummary"></p>
-    <ul id="childHist"></ul>
+  <section id="myAbsBox" hidden>
+    <h2>Status izin / sakit saya</h2>
+    <ul id="myAbs"></ul>
   </section>
 
   <section id="histBox" hidden>

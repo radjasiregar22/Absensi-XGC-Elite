@@ -20,7 +20,6 @@ async function call(path, { body, cookie, ip = '1.1.1.1' } = {}) {
 const pwHash = await hashPassword('password123');
 for (const [id, u, role] of [[1, 'admin', 'admin'], [2, 'budi', 'member'], [3, 'ibu', 'parent'], [4, 'ibu2', 'parent'], [5, 'coach', 'coach']])
   await db.prepare('INSERT INTO users (id,username,name,role,password_hash) VALUES (?,?,?,?,?)').bind(id, u, u, role, pwHash).run();
-await db.prepare('INSERT INTO parent_links VALUES (3,2)').run();
 const login = (username, ip) => call('/api/login', { body: { username, password: 'password123' }, ip });
 
 test('aset statis diteruskan ke ASSETS, bukan ke API', async () => {
@@ -46,15 +45,6 @@ test('login: 5 gagal -> 429, lalu password benar tetap diblokir; user/IP lain ti
 test('username tidak dikenal -> 401 sama dengan password salah', async () => {
   const r = await call('/api/login', { body: { username: 'hantu', password: 'x' }, ip: '4.4.4.4' });
   assert.equal(r.status, 401);
-});
-
-test('parent hanya melihat anak yang tertaut', async () => {
-  const p = await login('ibu', '5.5.5.5');
-  assert.equal((await call('/api/children', { cookie: p.cookie })).data.length, 1);
-  assert.equal((await call('/api/children/2/attendance', { cookie: p.cookie })).status, 200);
-  const q = await login('ibu2', '5.5.5.5');
-  assert.equal((await call('/api/children/2/attendance', { cookie: q.cookie })).status, 403);
-  assert.equal((await call('/api/children/2/attendance')).status, 401);
 });
 
 test('member tidak bisa membuat sesi atau user', async () => {
@@ -119,8 +109,8 @@ test('signup: username duplikat (tanpa peduli huruf besar) ditolak', async () =>
 
 test('signup: dibatasi 5 per IP per jam', async () => {
   for (let i = 0; i < 5; i++)
-    assert.equal((await signup({ username: `baru${i}`, name: 'B', role: 'parent', password: 'rahasia123' }, '10.0.0.4')).status, 201);
-  assert.equal((await signup({ username: 'baru9', name: 'B', role: 'parent', password: 'rahasia123' }, '10.0.0.4')).status, 429);
+    assert.equal((await signup({ username: `baru${i}`, name: 'B', role: 'member', password: 'rahasia123', group_id: 7 }, '10.0.0.4')).status, 201);
+  assert.equal((await signup({ username: 'baru9', name: 'B', role: 'member', password: 'rahasia123', group_id: 7 }, '10.0.0.4')).status, 429);
 });
 
 test('persetujuan: hanya admin; tolak menghapus akun pending, bukan akun aktif', async () => {
@@ -133,13 +123,6 @@ test('persetujuan: hanya admin; tolak menghapus akun pending, bukan akun aktif',
   assert.equal((await call(`/api/users/${pend[0].id}/reject`, { cookie: a, body: {} })).status, 200);
   assert.equal((await call('/api/users/2/reject', { cookie: a, body: {} })).status, 404); // budi aktif, tidak terhapus
   assert.equal((await login('budi', '13.0.0.2')).status, 200);
-});
-
-test('admin menautkan parent baru ke member lewat API', async () => {
-  const a = await adminCookie();
-  const users = (await call('/api/users', { cookie: a })).data;
-  const parent = users.find((u) => u.username === 'ibu2');
-  assert.equal((await call('/api/parent-links', { cookie: a, body: { parent_id: parent.id, member_id: 2 } })).status, 201);
 });
 
 // ---- Setup admin pertama ----
@@ -158,7 +141,6 @@ test('setup: ditolak selama sudah ada admin, walau kunci benar', async () => {
 
 test('setup: kunci salah dibatasi; kunci benar membuat satu admin lalu menutup', async () => {
   await db.prepare("DELETE FROM login_sessions").run();
-  await db.prepare("DELETE FROM parent_links").run();
   await db.prepare("DELETE FROM attendance").run();
   await db.prepare("DELETE FROM trainings").run();
   await db.prepare("DELETE FROM users WHERE role='admin'").run(); // simulasi instalasi baru tanpa admin
@@ -229,17 +211,14 @@ test('laporan: validasi bulan dan hak akses', async () => {
   assert.equal((await call('/api/reports/monthly?month=2026-01', { cookie: a.cookie })).status, 200);
 });
 
-test('ringkasan pribadi dan parent', async () => {
-  await db.prepare('INSERT OR IGNORE INTO parent_links VALUES (3,2)').run(); // tes setup menghapus tautan lama
+test('ringkasan pribadi; akun parent lama tidak punya akses', async () => {
   const m = await login('budi', '30.0.0.7');
   const s = await call('/api/summary/me?month=2026-01', { cookie: m.cookie });
   assert.deepEqual([s.data.attended, s.data.total, s.data.percent], [2, 3, 66.7]);
   const p = await login('ibu', '30.0.0.8');
-  const k = await call('/api/children/2/summary?month=2026-01', { cookie: p.cookie });
-  assert.equal(k.data.percent, 66.7);
-  const q = await login('ibu2', '30.0.0.9');
-  assert.equal((await call('/api/children/2/summary?month=2026-01', { cookie: q.cookie })).status, 403);
-  assert.equal((await call('/api/summary/me', { cookie: p.cookie })).status, 403); // parent bukan member
+  assert.equal((await call('/api/summary/me', { cookie: p.cookie })).status, 403); // peran parent sudah dihapus
+  assert.equal((await call('/api/children', { cookie: p.cookie })).status, 404);
+  assert.equal((await call('/api/me', { cookie: p.cookie })).status, 403);
 });
 
 test('CSV: header, BOM, dan injeksi rumus dinetralkan', async () => {
@@ -268,18 +247,18 @@ test('kelas: daftar publik berisi 13 kelas berurutan', async () => {
   assert.deepEqual(r.data.map((g) => g.name), ['Kelas Akademi', 'KU8', 'KU9', 'KU10', 'KU11', 'KU12', 'KU13', 'KU14', 'KU15', 'KU16', 'KU17', 'KU18', 'KU19-23']);
 });
 
-test('sign up: member wajib memilih kelas yang valid; parent tidak', async () => {
+test('sign up: member wajib memilih kelas yang valid; peran parent ditolak', async () => {
   const base = { name: 'X', password: 'rahasia123' };
   assert.equal((await signup({ ...base, username: 'tanpakelas', role: 'member' }, '40.0.0.1')).status, 400);
   assert.equal((await signup({ ...base, username: 'kelasngawur', role: 'member', group_id: 99 }, '40.0.0.1')).status, 400);
   assert.equal((await signup({ ...base, username: 'kelasteks', role: 'member', group_id: 'KU13' }, '40.0.0.1')).status, 400);
   assert.equal((await signup({ ...base, username: 'daftar1', role: 'member', group_id: G.KU13 }, '40.0.0.2')).status, 201);
-  assert.equal((await signup({ ...base, username: 'ortu1', role: 'parent' }, '40.0.0.2')).status, 201);
+  assert.equal((await signup({ ...base, username: 'ortu1', role: 'parent', group_id: G.KU13 }, '40.0.0.2')).status, 400);
   const a = await adminLogin('40.0.0.3');
   const users = (await call('/api/users', { cookie: a.cookie })).data;
   const d = users.find((u) => u.username === 'daftar1');
   assert.deepEqual([d.groups, d.group_ids, d.status], ['KU13', [G.KU13], 'pending']);
-  assert.equal(users.find((u) => u.username === 'ortu1').groups, null);
+  assert.ok(!users.some((u) => u.username === 'ortu1'));
   // ditolak -> akun dan keterkaitan kelasnya terhapus (cascade), kelas tidak ikut terhapus
   assert.equal((await call(`/api/users/${d.id}/reject`, { cookie: a.cookie, body: {} })).status, 200);
   assert.equal((await db.prepare('SELECT count(*) c FROM user_groups WHERE user_id=?').bind(d.id).first()).c, 0);
@@ -454,19 +433,28 @@ test('izin/sakit: alur member -> pending -> staf menyetujui', async () => {
   assert.equal((await call(`/api/absences/${mine.id}/cancel`, { cookie: m.cookie, body: {} })).status, 200); // pemilik batal saat pending
 });
 
-test('izin/sakit: orang tua hanya untuk anak tertaut', async () => {
-  await db.prepare('INSERT OR IGNORE INTO parent_links VALUES (3,2)').run();
+test('izin/sakit: member dan coach melihat status pengajuannya sendiri', async () => {
+  const sid = 490; await mkTrainingAt(sid, nowS() + DAY);
+  const m = await login('budi', '50.3.0.1');
+  const c = await login('coach', '50.3.0.2');
+  assert.equal((await call('/api/absences', { cookie: m.cookie, body: { training_id: sid, kind: 'sakit', note: 'demam' } })).status, 201);
+  assert.equal((await call('/api/absences', { cookie: c.cookie, body: { training_id: sid, kind: 'izin' } })).status, 201);
+  const mine = (await call('/api/absences/mine', { cookie: m.cookie })).data.find((x) => x.title && x.note === 'demam');
+  assert.deepEqual([mine.kind, mine.status], ['sakit', 'pending']);
+  const cm = (await call('/api/absences/mine', { cookie: c.cookie })).data;
+  assert.ok(cm.length >= 1 && cm.every((x) => x.note !== 'demam'));       // hanya milik sendiri
+  assert.equal((await call('/api/absences/mine')).status, 401);
+  const p = await login('ibu', '50.3.0.3');
+  assert.equal((await call('/api/absences/mine', { cookie: p.cookie })).status, 403);
+  await db.prepare('DELETE FROM absences WHERE training_id=490').run();
+});
+
+test('izin/sakit: akun parent lama tidak bisa mengajukan', async () => {
   const sid = 402; await mkTrainingAt(sid, nowS() + DAY);
   const p = await login('ibu', '50.2.0.1');
-  const post = (body) => call('/api/absences', { cookie: p.cookie, body });
-  assert.equal((await post({ training_id: sid, kind: 'sakit' })).status, 403);                  // tanpa user_id
-  assert.equal((await post({ training_id: sid, kind: 'sakit', user_id: 60 })).status, 403);     // bukan anaknya
-  assert.deepEqual([(await post({ training_id: sid, kind: 'sakit', user_id: 2 })).status], [201]);
-  assert.equal((await call('/api/absence-options?user_id=60', { cookie: p.cookie })).status, 403);
-  const o = await call('/api/absence-options?user_id=2', { cookie: p.cookie });
-  assert.equal(o.data.sessions.find((x) => x.id === sid).absence_status, 'pending');
+  assert.equal((await call('/api/absences', { cookie: p.cookie, body: { training_id: sid, kind: 'sakit', user_id: 2 } })).status, 403);
+  assert.equal((await call('/api/absence-options?user_id=2', { cookie: p.cookie })).status, 403);
   assert.equal((await call('/api/absences/pending', { cookie: p.cookie })).status, 403);
-  await db.prepare('DELETE FROM absences WHERE training_id=402').run();
 });
 
 test('izin/sakit: sesi harus untuk kelas anggota, dalam batas waktu, dan belum hadir', async () => {

@@ -2,11 +2,11 @@
 
 ## Masalah dan pengguna
 Proses absensi **member** dan **coaches** tidak efisien dan menyulitkan **admin** dalam pencatatan.
-Pengguna: member, orang tua (parents), coaches, dan admin.
+Pengguna: member, coaches, dan admin. (Peran orang tua sempat dibuat lalu dihapus karena membingungkan.)
 
 ## Solusi yang dipilih
 Aplikasi web absensi yang sederhana dan aman, dibuka lewat browser di HP masing-masing
-member, parents, dan coaches. Tidak perlu instal aplikasi.
+member dan coaches. Tidak perlu instal aplikasi.
 
 ## Fitur inti
 1. **QR Code** — QR untuk setiap sesi latihan, dibuat oleh coach/admin.
