@@ -65,6 +65,12 @@ Bagian admin "Anggota keluar / tidak aktif":
 - **Hapus permanen:** hanya untuk **member yang sudah nonaktif**. Menghapus akun beserta seluruh riwayat absensi, izin/sakit, dan kelasnya; tidak bisa dibatalkan. Coach tidak bisa dihapus permanen karena tercatat sebagai pembuat sesi, cukup dinonaktifkan. Username yang dihapus bisa dipakai lagi.
 - Migrasi `0007_left_at.sql` menambah kolom `users.left_at` (NULL = aktif).
 
+## Peran staff (pengurus)
+- Di form daftar ada pilihan **Member (pemain)** atau **Staff (pengurus)**. Coach dan admin **tidak** bisa dipilih saat daftar; keduanya dibuat admin lewat "Tambah pengguna" (admin juga bisa menambah staff).
+- Staff ikut check-in (QR + GPS) **tanpa batas kelas**, melihat riwayat dan ringkasan sendiri, serta mengajukan izin/sakit untuk dirinya sendiri seperti member. Staff **tidak** punya hak kelola: tidak bisa membuat sesi, melihat laporan, atau menyetujui apa pun.
+- Staff tampil dengan label **staff** di laporan (layar dan kolom Peran di CSV), daftar admin, dan daftar hadir sesi, sehingga terpisah dari pemain. Staff tidak wajib punya kelas; tanpa kelas, hanya sesi "semua kelas" yang dihitung sebagai penyebut persen. Admin bisa menetapkan kelas staff di "Kelas anggota".
+- Implementasi: staff disimpan sebagai `role='member'` dengan `users.staff=1` (migrasi `0008_staff.sql`), karena batasan `CHECK(role)` di tabel `users` tidak bisa diubah tanpa membangun ulang tabel.
+
 ## Belum ada (disengaja atau sisa pekerjaan)
 - Pembatalan sesi (sesi yang batal tetap dihitung; belum bisa dikeluarkan dari penyebut). Izin/sakit tidak punya lampiran (mis. surat dokter) maupun notifikasi.
 - Daftar kelas tetap (tidak bisa diubah dari aplikasi); mengubahnya butuh migrasi database.

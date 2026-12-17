@@ -695,3 +695,40 @@ test('anggota keluar: nonaktif tak bisa login/muncul di laporan; hapus permanen 
   assert.equal((await db.prepare('SELECT count(*) c FROM attendance WHERE user_id=80').first()).c, 0);
   assert.equal((await act(80, 'delete')).status, 404);
 });
+
+// ---- Peran staff (pengurus): role 'member' + penanda staff ----
+test('staff: daftar tanpa kelas, disetujui, absen di sesi kelas mana pun, tampil sebagai staff, tanpa hak kelola', async () => {
+  const sg = (b, ip) => call('/api/signup', { body: { phone: '081234567890', password: 'rahasia123', ...b }, ip });
+  assert.equal((await sg({ username: 'stf1', name: 'Pengurus', role: 'staff' }, '81.0.0.1')).status, 201);      // tanpa kelas
+  assert.equal((await sg({ username: 'stf2', name: 'X', role: 'coach' }, '81.0.0.1')).status, 400);             // coach/admin tetap lewat admin
+  assert.equal((await sg({ username: 'stf3', name: 'X', role: 'admin' }, '81.0.0.1')).status, 400);
+  assert.equal((await sg({ username: 'stf4', name: 'X', role: 'member' }, '81.0.0.1')).status, 400);            // member tetap wajib kelas
+  const a = await adminLogin('81.0.0.2');
+  const pend = (await call('/api/users', { cookie: a.cookie })).data.find((u) => u.username === 'stf1');
+  assert.deepEqual([pend.role, pend.status], ['staff', 'pending']);
+  assert.equal((await call(`/api/users/${pend.id}/approve`, { cookie: a.cookie, body: {} })).status, 200);
+  // admin membuat staff langsung aktif
+  assert.equal((await call('/api/users', { cookie: a.cookie, body: { username: 'stf5', name: 'S5', role: 'staff', password: 'rahasia123' } })).status, 201);
+  assert.equal((await call('/api/users', { cookie: a.cookie })).data.find((u) => u.username === 'stf5').role, 'staff');
+  // absen di sesi yang menarget kelas tertentu (member tanpa kelas akan ditolak)
+  const c = await login('coach', '81.0.0.3');
+  const now = Math.floor(Date.now() / 1000);
+  const t = await call('/api/trainings', { cookie: c.cookie, body: { title: 'KU14 saja', lat: -6.2, lng: 106.8, radius_m: 200, starts_at: now, ends_at: now + 3600, group_ids: [G.KU14] } });
+  const { makeToken } = await import('../src/qrtoken.js');
+  const body = { token: await makeToken(env.QR_SECRET, t.data.id), lat: -6.2, lng: 106.8, accuracy: 5 };
+  const s = await call('/api/login', { body: { username: 'stf1', password: 'rahasia123' }, ip: '81.0.0.4' });
+  assert.equal(s.status, 200);
+  assert.equal((await call('/api/checkin', { cookie: s.cookie, body })).status, 200);
+  const nono = await login('nono', '81.0.0.5');
+  assert.equal((await call('/api/checkin', { cookie: nono.cookie, body })).status, 403);   // pembanding: member tanpa kelas ditolak
+  assert.equal((await call('/api/me', { cookie: s.cookie })).data.staff, 1);
+  // tanpa hak kelola
+  for (const [path, req] of [['/api/trainings', { body: { title: 'x' } }], ['/api/users', { body: {} }], ['/api/reports/monthly?month=2026-01', {}], ['/api/members', {}]])
+    assert.equal((await call(path, { cookie: s.cookie, ...req })).status, 403, path);
+  // daftar absen sesi dan laporan memberi label staff
+  const att = (await call(`/api/trainings/${t.data.id}/attendance`, { cookie: c.cookie })).data;
+  assert.ok(att.some((r) => r.name === 'Pengurus' && r.role === 'staff'));
+  const month = new Date().toISOString().slice(0, 7);
+  const rep = (await call(`/api/reports/monthly?month=${month}`, { cookie: a.cookie })).data.rows.find((r) => r.name === 'Pengurus');
+  assert.equal(rep.role, 'staff');
+});

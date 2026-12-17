@@ -16,7 +16,7 @@ const nowSec = () => Math.floor(Date.now() / 1000);
 async function currentUser(env, req) {
   const sid = cookieOf(req, 'sid');
   if (!sid) return null;
-  return env.DB.prepare(`SELECT u.id, u.username, u.name, u.role, (u.phone IS NOT NULL) AS has_phone FROM login_sessions s
+  return env.DB.prepare(`SELECT u.id, u.username, u.name, u.role, u.staff, (u.phone IS NOT NULL) AS has_phone FROM login_sessions s
     JOIN users u ON u.id = s.user_id WHERE s.id=? AND s.expires_at > ? AND u.status='active' AND u.left_at IS NULL`).bind(sid, nowSec()).first();
 }
 function need(user, ...roles) {
@@ -66,6 +66,8 @@ const setUserGroups = (db, userId, ids) => db.batch([
   db.prepare('DELETE FROM user_groups WHERE user_id=?').bind(userId),
   ...ids.map((g) => db.prepare('INSERT INTO user_groups (user_id,group_id) VALUES (?,?)').bind(userId, g)),
 ]);
+// Label peran untuk tampilan: staff disimpan sebagai role 'member' + staff=1.
+const ROLE_LABEL = `(CASE WHEN u.staff=1 THEN 'staff' ELSE u.role END)`;
 const GROUP_NAMES_OF_USER = `(SELECT group_concat(name, ', ') FROM (SELECT g.name FROM user_groups ug JOIN class_groups g ON g.id=ug.group_id WHERE ug.user_id=u.id ORDER BY g.sort))`;
 const GROUP_IDS_OF_USER = `(SELECT group_concat(ug.group_id) FROM user_groups ug WHERE ug.user_id=u.id)`;
 const idList = (s) => (s ? s.split(',').map(Number) : []);
@@ -102,7 +104,7 @@ async function monthlyReport(db, month, userId = null, groupId = null) {
   // Sesi dihitung untuk seseorang bila: bulan ini, sudah selesai, berakhir setelah akun aktif, dan
   // (sesi tidak menarget kelas mana pun ATAU kelasnya beririsan dengan kelas orang tsb).
   const counted = COUNTED;
-  const rows = (await db.prepare(`SELECT u.id, u.name, u.role, ${GROUP_NAMES_OF_USER} AS groups,
+  const rows = (await db.prepare(`SELECT u.id, u.name, ${ROLE_LABEL} AS role, ${GROUP_NAMES_OF_USER} AS groups,
       (SELECT count(*) FROM trainings t WHERE ${counted}) AS total,
       (SELECT count(*) FROM attendance a JOIN trainings t ON t.id=a.training_id WHERE a.user_id=u.id AND ${counted}) AS attended,
       (SELECT count(*) FROM absences ab JOIN trainings t ON t.id=ab.training_id WHERE ab.user_id=u.id AND ab.status='approved' AND ab.kind='izin' AND ${counted}
@@ -111,7 +113,7 @@ async function monthlyReport(db, month, userId = null, groupId = null) {
          AND NOT EXISTS (SELECT 1 FROM attendance a2 WHERE a2.training_id=t.id AND a2.user_id=u.id)) AS sakit
     FROM users u WHERE u.status='active' AND u.left_at IS NULL AND u.role IN ('member','coach') AND (?4 IS NULL OR u.id=?4)
       AND (?5 IS NULL OR EXISTS (SELECT 1 FROM user_groups ug WHERE ug.user_id=u.id AND ug.group_id=?5))
-    ORDER BY u.role, u.name`).bind(from, to, nowSec(), userId, groupId).all()).results;
+    ORDER BY u.role, u.staff, u.name`).bind(from, to, nowSec(), userId, groupId).all()).results;
   return rows.map((r) => {
     const alpa = r.total - r.attended - r.izin - r.sakit;               // tidak hadir tanpa keterangan
     const required = config.excusedCountsAsAbsent ? r.total : r.total - r.izin - r.sakit; // penyebut persen
@@ -297,19 +299,20 @@ async function route(req, env, url, user) {
     const uname = typeof username === 'string' ? username.trim().toLowerCase() : '';
     if (!/^[a-z0-9._-]{3,30}$/.test(uname)) throw new HttpError(400, 'Username 3–30 karakter: huruf kecil, angka, titik, strip, garis bawah');
     if (typeof name !== 'string' || !name.trim() || name.trim().length > 60) throw new HttpError(400, 'Nama wajib diisi (maks. 60 karakter)');
-    if (!config.selfSignupRoles.includes(role)) throw new HttpError(400, 'Pendaftaran mandiri hanya untuk member');
+    if (!config.selfSignupRoles.includes(role)) throw new HttpError(400, 'Pendaftaran mandiri hanya untuk member atau staff');
+    const isStaffSignup = role === 'staff';
     if (typeof password !== 'string' || password.length < 8 || password.length > 200) throw new HttpError(400, 'Password minimal 8 karakter');
     if (!phone) throw new HttpError(400, 'Nomor WhatsApp wajib diisi (contoh 081234567890)');
     const key = `signup|${req.headers.get('CF-Connecting-IP') ?? 'unknown'}`;
     if (await limited(db, key, config.signupMaxPerHour, 3600)) throw new HttpError(429, 'Terlalu banyak pendaftaran dari jaringan ini. Coba lagi nanti.');
-    // Member wajib memilih kelas.
-    const gids = await validGroupIds(db, [group_id]);
-    if (!gids.length) throw new HttpError(400, 'Pilih kelas');
+    // Member wajib memilih kelas; staff tidak (admin boleh menetapkan kelas nanti).
+    const gids = isStaffSignup ? [] : await validGroupIds(db, [group_id]);
+    if (!isStaffSignup && !gids.length) throw new HttpError(400, 'Pilih kelas');
     await hit(db, key, 3600);
     let id;
     try {
-      id = (await db.prepare("INSERT INTO users (username,name,role,password_hash,status,phone) VALUES (?,?,?,?,'pending',?)")
-        .bind(uname, name.trim(), role, await hashPassword(password), phone).run()).meta.last_row_id;
+      id = (await db.prepare("INSERT INTO users (username,name,role,password_hash,status,phone,staff) VALUES (?,?,'member',?,'pending',?,?)")
+        .bind(uname, name.trim(), await hashPassword(password), phone, isStaffSignup ? 1 : 0).run()).meta.last_row_id;
     } catch (e) {
       if (String(e.message).includes('UNIQUE')) throw new HttpError(409, 'Username sudah dipakai');
       throw e;
@@ -324,7 +327,7 @@ async function route(req, env, url, user) {
     return json((await db.prepare('SELECT id, name FROM class_groups ORDER BY sort').all()).results);
   if (m === 'GET' && p === '/api/users') {
     need(user, 'admin');
-    const rows = (await db.prepare(`SELECT u.id, u.username, u.name, u.role, u.status, (u.phone IS NOT NULL) AS has_phone, u.left_at, ${GROUP_NAMES_OF_USER} AS groups, ${GROUP_IDS_OF_USER} AS gids
+    const rows = (await db.prepare(`SELECT u.id, u.username, u.name, ${ROLE_LABEL} AS role, u.status, (u.phone IS NOT NULL) AS has_phone, u.left_at, ${GROUP_NAMES_OF_USER} AS groups, ${GROUP_IDS_OF_USER} AS gids
       FROM users u WHERE u.role IN ('member','coach') ORDER BY u.status DESC, u.name LIMIT 500`).all()).results;
     return json(rows.map(({ gids, has_phone, ...r }) => ({ ...r, has_phone: !!has_phone, group_ids: idList(gids) })));
   }
@@ -401,16 +404,18 @@ async function route(req, env, url, user) {
 
   if (m === 'POST' && p === '/api/users') {
     need(user, 'admin');
-    const { username, name, role, password } = body;
+    const { username, name, password } = body;
+    const asStaff = body.role === 'staff';                  // staff = role 'member' + penanda staff
+    const role = asStaff ? 'member' : body.role;
     const gids = await validGroupIds(db, body.group_ids);
-    if (gids.length && !['member', 'coach'].includes(role)) throw new HttpError(400, 'Kelas hanya untuk member atau coach');
+    if (gids.length && !['member', 'coach'].includes(role)) throw new HttpError(400, 'Kelas hanya untuk member, staff, atau coach');
     if (![username, name, password].every((s) => typeof s === 'string' && s.trim()) || !ROLES.includes(role) || password.length < 8)
       throw new HttpError(400, 'Data tidak valid (password min. 8 karakter)');
     const phone = body.phone ? normalizePhone(body.phone) : null;
     if (body.phone && !phone) throw new HttpError(400, 'Nomor WhatsApp tidak valid');
     try {
-      const r = await db.prepare('INSERT INTO users (username,name,role,password_hash,active_since,phone) VALUES (?,?,?,?,?,?)')
-        .bind(username.trim(), name.trim(), role, await hashPassword(password), nowSec(), phone).run();
+      const r = await db.prepare('INSERT INTO users (username,name,role,password_hash,active_since,phone,staff) VALUES (?,?,?,?,?,?,?)')
+        .bind(username.trim(), name.trim(), role, await hashPassword(password), nowSec(), phone, asStaff ? 1 : 0).run();
       if (gids.length) await setUserGroups(db, r.meta.last_row_id, gids);
       return json({ id: r.meta.last_row_id }, 201);
     } catch (e) {
@@ -453,7 +458,7 @@ async function route(req, env, url, user) {
   }
   if (m === 'GET' && (g = p.match(/^\/api\/trainings\/(\d+)\/attendance$/))) {
     need(user, 'admin', 'coach');
-    return json((await db.prepare(`SELECT u.name, u.role, a.checked_at, a.distance_m FROM attendance a
+    return json((await db.prepare(`SELECT u.name, ${ROLE_LABEL} AS role, a.checked_at, a.distance_m FROM attendance a
       JOIN users u ON u.id=a.user_id WHERE a.training_id=? ORDER BY a.checked_at`).bind(Number(g[1])).all()).results);
   }
 
@@ -500,8 +505,8 @@ async function route(req, env, url, user) {
   // ---- izin / sakit ----
   if (m === 'GET' && p === '/api/members') {
     need(user, 'admin', 'coach');
-    const rows = (await db.prepare(`SELECT u.id, u.name, u.role, ${GROUP_NAMES_OF_USER} AS groups FROM users u
-      WHERE u.status='active' AND u.left_at IS NULL AND u.role IN ('member','coach') ORDER BY u.role, u.name LIMIT 500`).all()).results;
+    const rows = (await db.prepare(`SELECT u.id, u.name, ${ROLE_LABEL} AS role, ${GROUP_NAMES_OF_USER} AS groups FROM users u
+      WHERE u.status='active' AND u.left_at IS NULL AND u.role IN ('member','coach') ORDER BY u.role, u.staff, u.name LIMIT 500`).all()).results;
     return json(rows);
   }
   if (m === 'GET' && p === '/api/absence-options') {
@@ -551,7 +556,7 @@ async function route(req, env, url, user) {
   }
   if (m === 'GET' && p === '/api/absences/pending') {
     need(user, 'admin', 'coach');
-    const rows = (await db.prepare(`SELECT ab.id, ab.kind, ab.note, ab.created_at, u.name AS user_name, u.role AS user_role,
+    const rows = (await db.prepare(`SELECT ab.id, ab.kind, ab.note, ab.created_at, u.name AS user_name, ${ROLE_LABEL} AS user_role,
         ${GROUP_NAMES_OF_USER} AS groups, t.title, t.starts_at
       FROM absences ab JOIN users u ON u.id=ab.user_id JOIN trainings t ON t.id=ab.training_id
       WHERE ab.status='pending' AND (?1 = 'admin' OR (u.role='member')) ORDER BY ab.created_at LIMIT 200`).bind(user.role).all()).results;

@@ -20,8 +20,8 @@ export async function checkIn({ db, secret, user, token, lat, lng, accuracy, now
   if (now < t.starts_at - config.checkinOpenBeforeMin * 60) throw new HttpError(400, 'Absen belum dibuka');
   if (now > t.ends_at) throw new HttpError(400, 'Sesi latihan sudah berakhir');
 
-  // Sesi yang menarget kelas: member harus terdaftar di salah satunya. Coach/admin tidak dibatasi.
-  if (user.role === 'member') {
+  // Sesi yang menarget kelas: member harus terdaftar di salah satunya. Coach dan staff (pengurus) tidak dibatasi.
+  if (user.role === 'member' && !user.staff) {
     const target = (await db.prepare(`SELECT g.id, g.name FROM training_groups tg JOIN class_groups g ON g.id=tg.group_id
       WHERE tg.training_id=? ORDER BY g.sort`).bind(t.id).all()).results;
     if (target.length) {
