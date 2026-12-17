@@ -732,3 +732,66 @@ test('staff: daftar tanpa kelas, disetujui, absen di sesi kelas mana pun, tampil
   const rep = (await call(`/api/reports/monthly?month=${month}`, { cookie: a.cookie })).data.rows.find((r) => r.name === 'Pengurus');
   assert.equal(rep.role, 'staff');
 });
+
+// ---- Bukti izin/sakit ----
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+const b64 = (s) => Buffer.from(s).toString('base64');
+
+test('bukti izin/sakit: unggah, validasi isi file, hak lihat, penggantian, dan terhapus bersama pengajuan', async () => {
+  const sid = 495; await mkTrainingAt(sid, nowS() + DAY);
+  const m = await login('budi', '90.0.0.1');
+  const other = await login('kiki', '90.0.0.2');
+  const c = await login('coach', '90.0.0.3');
+  const a = await adminLogin('90.0.0.4');
+  const made = await call('/api/absences', { cookie: m.cookie, body: { training_id: sid, kind: 'sakit', note: 'demam' } });
+  assert.equal(made.status, 201); assert.ok(Number.isInteger(made.data.id));
+  const id = made.data.id;
+  const up = (body, cookie = m.cookie) => call(`/api/absences/${id}/proof`, { cookie, body });
+  // validasi
+  assert.equal((await up({ data: b64('ini hanya teks biasa') })).status, 400);               // bukan gambar/PDF
+  assert.equal((await up({ data: b64('<script>alert(1)</script>'), mime: 'image/png' })).status, 400); // klaim mime diabaikan
+  assert.equal((await up({ data: '!!!' })).status, 400);
+  assert.equal((await up({})).status, 400);
+  assert.equal((await up({ data: Buffer.alloc(800_000, 1).toString('base64') })).status, 400);        // terlalu besar
+  assert.equal((await call(`/api/absences/${id}/proof`, { body: { data: PNG } })).status, 401);
+  assert.equal((await up({ data: PNG }, other.cookie)).status, 403);                           // orang lain tak boleh
+  // unggah
+  assert.equal((await up({ data: PNG })).status, 201);
+  const list = (await call('/api/absences/mine', { cookie: m.cookie })).data.find((x) => x.id === id);
+  assert.equal(!!list.has_proof, true);
+  // lihat: pemilik, coach (member), admin ya; orang lain tidak
+  const view = (cookie) => call(`/api/absences/${id}/proof`, { cookie });
+  const raw = await worker.fetch(new Request(`https://x.test/api/absences/${id}/proof`, { headers: { Cookie: m.cookie, 'CF-Connecting-IP': '90.0.0.1' } }), env);
+  assert.equal(raw.status, 200);
+  assert.equal(raw.headers.get('content-type'), 'image/png');
+  assert.equal(raw.headers.get('x-content-type-options'), 'nosniff');
+  assert.match(raw.headers.get('content-security-policy'), /sandbox/);
+  assert.equal(Buffer.from(await raw.arrayBuffer()).toString('base64'), PNG);                  // isi utuh
+  const asStatus = async (cookie) => (await worker.fetch(new Request(`https://x.test/api/absences/${id}/proof`, { headers: { Cookie: cookie, 'CF-Connecting-IP': '90.0.0.9' } }), env)).status;
+  assert.equal(await asStatus(c.cookie), 200);
+  assert.equal(await asStatus(a.cookie), 200);
+  assert.equal(await asStatus(other.cookie), 403);
+  // pengganti: PDF disajikan sebagai unduhan
+  assert.equal((await up({ data: b64('%PDF-1.4\n%tes\n') })).status, 201);
+  const pdf = await worker.fetch(new Request(`https://x.test/api/absences/${id}/proof`, { headers: { Cookie: m.cookie, 'CF-Connecting-IP': '90.0.0.1' } }), env);
+  assert.equal(pdf.headers.get('content-type'), 'application/pdf');
+  assert.match(pdf.headers.get('content-disposition'), /^attachment/);
+  // setelah disetujui: pemohon tak bisa mengganti, coach bisa
+  assert.equal((await call(`/api/absences/${id}/decide`, { cookie: c.cookie, body: { decision: 'approve' } })).status, 200);
+  assert.equal((await up({ data: PNG })).status, 403);
+  assert.equal((await up({ data: PNG }, c.cookie)).status, 201);
+  // coach tidak boleh melihat bukti coach lain; admin boleh
+  const cs = 496; await mkTrainingAt(cs, nowS() + DAY);
+  await db.prepare("INSERT INTO users (id,username,name,role,password_hash,active_since) VALUES (95,'coach2','Coach Dua','coach',?,1)").bind(pwHash).run();
+  const c2 = await login('coach2', '90.0.0.5');
+  const cm = await call('/api/absences', { cookie: c2.cookie, body: { training_id: cs, kind: 'sakit' } });
+  assert.equal((await call(`/api/absences/${cm.data.id}/proof`, { cookie: c2.cookie, body: { data: PNG } })).status, 201);
+  const peek = async (cookie) => (await worker.fetch(new Request(`https://x.test/api/absences/${cm.data.id}/proof`, { headers: { Cookie: cookie, 'CF-Connecting-IP': '90.0.0.9' } }), env)).status;
+  assert.equal(await peek(c.cookie), 403);
+  assert.equal(await peek(a.cookie), 200);
+  // dibatalkan -> bukti ikut terhapus
+  assert.equal((await call(`/api/absences/${cm.data.id}/cancel`, { cookie: c2.cookie, body: {} })).status, 200);
+  assert.equal((await db.prepare('SELECT count(*) c FROM absence_proofs WHERE absence_id=?').bind(cm.data.id).first()).c, 0);
+  assert.equal((await call(`/api/absences/99999/proof`, { cookie: a.cookie })).status, 404);
+  await db.prepare('DELETE FROM absences WHERE training_id IN (495,496)').run();
+});

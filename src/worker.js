@@ -152,6 +152,18 @@ async function absenceTarget(db, user, userIdParam) {
 /** Staf boleh memutuskan pengajuan member; coach tidak boleh memutuskan pengajuan dirinya sendiri atau coach lain. */
 const canDecide = (user, target) => user.role === 'admin' || (user.role === 'coach' && target.role === 'member');
 
+// --- Bukti izin/sakit ---
+/** Jenis file dari byte pertama (bukan dari klaim klien). */
+function sniffProof(b) {
+  const at = (i, ...v) => v.every((x, k) => b[i + k] === x);
+  if (at(0, 0xff, 0xd8, 0xff)) return 'image/jpeg';
+  if (at(0, 0x89, 0x50, 0x4e, 0x47)) return 'image/png';
+  if (at(0, 0x25, 0x50, 0x44, 0x46)) return 'application/pdf';
+  if (at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50)) return 'image/webp';
+  return null;
+}
+const HAS_PROOF = '(EXISTS (SELECT 1 FROM absence_proofs ap WHERE ap.absence_id=ab.id))';
+
 const HISTORY = `SELECT t.title, t.starts_at, a.checked_at, a.distance_m FROM attendance a
   JOIN trainings t ON t.id=a.training_id WHERE a.user_id=? ORDER BY t.starts_at DESC LIMIT 200`;
 
@@ -516,7 +528,7 @@ async function route(req, env, url, user) {
     const rows = (await db.prepare(`SELECT t.id, t.title, t.starts_at, t.ends_at,
         (SELECT group_concat(name, ', ') FROM (SELECT g.name FROM training_groups tg JOIN class_groups g ON g.id=tg.group_id WHERE tg.training_id=t.id ORDER BY g.sort)) AS groups,
         EXISTS (SELECT 1 FROM attendance a WHERE a.training_id=t.id AND a.user_id=?1) AS attended,
-        ab.id AS absence_id, ab.kind AS absence_kind, ab.status AS absence_status, ab.note AS absence_note
+        ab.id AS absence_id, ab.kind AS absence_kind, ab.status AS absence_status, ab.note AS absence_note, ${HAS_PROOF} AS has_proof
       FROM trainings t LEFT JOIN absences ab ON ab.training_id=t.id AND ab.user_id=?1
       WHERE ${APPLICABLE.replace('?', '?1')} AND t.ends_at >= ?2 AND t.starts_at <= ?3
       ORDER BY t.starts_at DESC LIMIT 60`)
@@ -525,7 +537,7 @@ async function route(req, env, url, user) {
   }
   if (m === 'GET' && p === '/api/absences/mine') { // status izin/sakit milik pemanggil sendiri
     need(user, 'member', 'coach');
-    return json((await db.prepare(`SELECT ab.id, ab.kind, ab.status, ab.note, t.title, t.starts_at
+    return json((await db.prepare(`SELECT ab.id, ab.kind, ab.status, ab.note, t.title, t.starts_at, ${HAS_PROOF} AS has_proof
       FROM absences ab JOIN trainings t ON t.id=ab.training_id WHERE ab.user_id=? ORDER BY t.starts_at DESC LIMIT 100`)
       .bind(user.id).all()).results);
   }
@@ -548,19 +560,56 @@ async function route(req, env, url, user) {
     const existing = await db.prepare('SELECT status FROM absences WHERE training_id=? AND user_id=?').bind(t.id, target.id).first();
     if (existing?.status === 'approved' && !direct) throw new HttpError(409, 'Sudah disetujui; hubungi coach/admin untuk mengubah');
     const status = direct ? 'approved' : 'pending';
-    await db.prepare(`INSERT INTO absences (training_id,user_id,kind,note,status,created_by,created_at,decided_by,decided_at)
+    const saved = await db.prepare(`INSERT INTO absences (training_id,user_id,kind,note,status,created_by,created_at,decided_by,decided_at)
       VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)
-      ON CONFLICT(training_id,user_id) DO UPDATE SET kind=?3, note=?4, status=?5, created_by=?6, created_at=?7, decided_by=?8, decided_at=?9`)
-      .bind(t.id, target.id, kind, note.trim(), status, user.id, now, direct ? user.id : null, direct ? now : null).run();
-    return json({ status }, 201);
+      ON CONFLICT(training_id,user_id) DO UPDATE SET kind=?3, note=?4, status=?5, created_by=?6, created_at=?7, decided_by=?8, decided_at=?9
+      RETURNING id`)
+      .bind(t.id, target.id, kind, note.trim(), status, user.id, now, direct ? user.id : null, direct ? now : null).first();
+    return json({ status, id: saved.id }, 201);
   }
   if (m === 'GET' && p === '/api/absences/pending') {
     need(user, 'admin', 'coach');
-    const rows = (await db.prepare(`SELECT ab.id, ab.kind, ab.note, ab.created_at, u.name AS user_name, ${ROLE_LABEL} AS user_role,
+    const rows = (await db.prepare(`SELECT ab.id, ab.kind, ab.note, ab.created_at, ${HAS_PROOF} AS has_proof, u.name AS user_name, ${ROLE_LABEL} AS user_role,
         ${GROUP_NAMES_OF_USER} AS groups, t.title, t.starts_at
       FROM absences ab JOIN users u ON u.id=ab.user_id JOIN trainings t ON t.id=ab.training_id
       WHERE ab.status='pending' AND (?1 = 'admin' OR (u.role='member')) ORDER BY ab.created_at LIMIT 200`).bind(user.role).all()).results;
     return json(rows);
+  }
+
+  // --- bukti izin/sakit: hanya pemohon, anggota yang bersangkutan, admin, dan coach (untuk member) ---
+  const proofRoute = p.match(/^\/api\/absences\/(\d+)\/proof$/);
+  if (proofRoute && (m === 'GET' || m === 'POST')) {
+    need(user, 'member', 'coach', 'admin');
+    const row = await db.prepare(`SELECT ab.id, ab.status, ab.created_by, u.id AS uid, u.role AS urole FROM absences ab
+      JOIN users u ON u.id=ab.user_id WHERE ab.id=?`).bind(Number(proofRoute[1])).first();
+    if (!row) throw new HttpError(404, 'Pengajuan tidak ditemukan');
+    const requester = row.uid === user.id || row.created_by === user.id;
+    const manager = user.role === 'admin' || (user.role === 'coach' && row.urole === 'member' && row.uid !== user.id);
+    if (m === 'GET') {
+      if (!requester && !manager) throw new HttpError(403, 'Tidak diizinkan');
+      const f = await db.prepare('SELECT mime, data FROM absence_proofs WHERE absence_id=?').bind(row.id).first();
+      if (!f) throw new HttpError(404, 'Belum ada bukti');
+      const bytes = Uint8Array.from(atob(f.data), (c) => c.charCodeAt(0));
+      return new Response(bytes, { headers: {
+        'Content-Type': f.mime, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-store',
+        'Content-Security-Policy': "default-src 'none'; sandbox",
+        'Content-Disposition': f.mime === 'application/pdf' ? `attachment; filename="bukti-${row.id}.pdf"` : 'inline',
+      } });
+    }
+    // Pemohon boleh mengunggah/mengganti selama belum disetujui; admin/coach berwenang kapan saja.
+    if (!manager && !(requester && row.status !== 'approved')) throw new HttpError(403, 'Tidak diizinkan');
+    const data = body.data;
+    if (typeof data !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(data) || data.length > Math.ceil(config.absenceProofMaxBytes / 3) * 4)
+      throw new HttpError(400, `File tidak valid atau lebih dari ${Math.round(config.absenceProofMaxBytes / 1000)} KB`);
+    let bytes;
+    try { bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0)); } catch { throw new HttpError(400, 'File tidak valid'); }
+    if (!bytes.length || bytes.length > config.absenceProofMaxBytes) throw new HttpError(400, `File maksimal ${Math.round(config.absenceProofMaxBytes / 1000)} KB`);
+    const mime = sniffProof(bytes);
+    if (!mime) throw new HttpError(400, 'Jenis file tidak didukung. Gunakan foto (JPEG/PNG/WebP) atau PDF.');
+    await db.prepare(`INSERT INTO absence_proofs (absence_id,mime,data,size,uploaded_by,uploaded_at) VALUES (?1,?2,?3,?4,?5,?6)
+      ON CONFLICT(absence_id) DO UPDATE SET mime=?2, data=?3, size=?4, uploaded_by=?5, uploaded_at=?6`)
+      .bind(row.id, mime, data, bytes.length, user.id, nowSec()).run();
+    return json({ ok: true, size: bytes.length }, 201);
   }
   let ab;
   if (m === 'POST' && (ab = p.match(/^\/api\/absences\/(\d+)\/(decide|cancel)$/))) {

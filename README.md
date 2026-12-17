@@ -39,6 +39,12 @@ Ada 13 kelas tetap: Kelas Akademi, KU8, KU9, KU10, KU11, KU12, KU13, KU14, KU15,
 - **Dampak pada persen:** izin/sakit yang **disetujui** dikeluarkan dari penyebut, jadi tidak mengurangi persen. Pengajuan yang masih menunggu atau ditolak dihitung **alpa** (tidak hadir tanpa keterangan). Laporan menampilkan hadir, izin, sakit, alpa, dan total sesi.
 - **Kebijakan bisa dibalik:** bila klub ingin izin/sakit tetap dihitung tidak hadir (hanya ditampilkan terpisah), ubah `excusedCountsAsAbsent` di `src/config.js` menjadi `true`. Ini **asumsi saya**; mohon dikonfirmasi dengan aturan klub.
 
+### Bukti izin/sakit
+- Saat mengajukan (atau kapan saja dari daftar status), pengaju boleh mengunggah **foto atau PDF** (mis. surat dokter). Foto dikecilkan otomatis di HP (sisi terpanjang 1600 px, JPEG); PDF maksimal 700 KB. Jenis file dicek dari isi file (bukan klaim klien): JPEG, PNG, WebP, atau PDF.
+- **Siapa yang bisa melihat:** pengaju/anggota yang bersangkutan, admin, dan coach (hanya untuk member). Bukti coach hanya terlihat oleh admin dan dirinya. File disajikan dengan `nosniff` dan CSP `sandbox`; PDF diunduh, bukan dibuka di halaman.
+- **Mengganti:** pengaju boleh mengganti selama belum disetujui; admin/coach yang berwenang kapan saja. Bukti ikut terhapus bila pengajuan dibatalkan atau anggota dihapus permanen.
+- Disimpan base64 di D1 (tabel `absence_proofs`, migrasi `0009`) karena batas baris D1 sekitar 2 MB. Untuk puluhan hingga ratusan bukti ini cukup; bila jumlahnya jauh lebih besar, pindahkan ke R2. Bukti tidak wajib (belum ada aturan "sakit harus ada surat"). Surat dokter adalah data kesehatan: batasi siapa yang menjadi admin/coach.
+
 ## Laporan kehadiran bulanan
 Admin dan coach: bagian "Laporan kehadiran bulanan" (pilih bulan, unduh CSV). Member melihat ringkasan bulan ini
 di riwayatnya. Aturan hitung:
@@ -72,7 +78,7 @@ Bagian admin "Anggota keluar / tidak aktif":
 - Implementasi: staff disimpan sebagai `role='member'` dengan `users.staff=1` (migrasi `0008_staff.sql`), karena batasan `CHECK(role)` di tabel `users` tidak bisa diubah tanpa membangun ulang tabel.
 
 ## Belum ada (disengaja atau sisa pekerjaan)
-- Pembatalan sesi (sesi yang batal tetap dihitung; belum bisa dikeluarkan dari penyebut). Izin/sakit tidak punya lampiran (mis. surat dokter) maupun notifikasi.
+- Pembatalan sesi (sesi yang batal tetap dihitung; belum bisa dikeluarkan dari penyebut). Izin/sakit belum punya notifikasi, dan bukti belum bisa dihapus tanpa membatalkan pengajuan (hanya diganti).
 - Daftar kelas tetap (tidak bisa diubah dari aplikasi); mengubahnya butuh migrasi database.
 - Anak yang pindah kelas di tengah bulan: penyebut memakai kelas saat laporan dibuka, bukan riwayat kelas.
 - Mengubah data pengguna lain (nama, username) dan membatalkan/menghapus sesi.

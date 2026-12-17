@@ -29,6 +29,52 @@ const pct = (r) => (r && r.total
   : 'belum ada sesi yang selesai');
 const STATUS_ID = { pending: 'menunggu persetujuan', approved: 'disetujui', rejected: 'ditolak' };
 
+// ---- Bukti izin/sakit ----
+const PROOF_MAX = 700_000;
+const toB64 = (blob) => new Promise((res, rej) => {
+  const r = new FileReader();
+  r.onload = () => res(String(r.result).split(',')[1]); r.onerror = () => rej(new Error('Gagal membaca file'));
+  r.readAsDataURL(blob);
+});
+/** Foto dikecilkan (sisi terpanjang 1600 px, JPEG) sampai muat; PDF dikirim apa adanya bila cukup kecil. */
+async function prepareProof(file) {
+  if (file.type === 'application/pdf') {
+    if (file.size > PROOF_MAX) throw new Error('PDF lebih dari 700 KB. Kecilkan atau kirim sebagai foto.');
+    return toB64(file);
+  }
+  if (!file.type.startsWith('image/')) throw new Error('Gunakan foto atau PDF');
+  const bmp = await createImageBitmap(file).catch(() => { throw new Error('Foto tidak bisa dibaca. Coba format JPEG atau PNG.'); });
+  let scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+  for (let i = 0; i < 6; i++) {
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(bmp.width * scale)); c.height = Math.max(1, Math.round(bmp.height * scale));
+    const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); ctx.drawImage(bmp, 0, 0, c.width, c.height);
+    const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.8 - i * 0.08));
+    if (blob && blob.size <= PROOF_MAX) return toB64(blob);
+    scale *= 0.8;
+  }
+  throw new Error('Foto terlalu besar, coba foto yang lebih kecil');
+}
+const uploadProof = async (absenceId, file) => api(`/absences/${absenceId}/proof`, { data: await prepareProof(file) });
+/** Tautan lihat bukti dan tombol unggah/ganti untuk satu pengajuan. */
+function proofControls(absenceId, hasProof, canUpload, reload) {
+  const out = [];
+  if (hasProof) out.push(Object.assign(document.createElement('a'), { href: `/api/absences/${absenceId}/proof`, target: '_blank', rel: 'noopener', textContent: 'Lihat bukti' }));
+  if (canUpload) {
+    const input = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*,application/pdf', hidden: true });
+    const b = Object.assign(document.createElement('button'), { textContent: hasProof ? 'Ganti bukti' : 'Unggah bukti' });
+    b.style.width = 'auto'; b.style.marginLeft = '.4rem';
+    b.onclick = () => input.click();
+    input.onchange = async () => {
+      if (!input.files[0]) return;
+      try { say('Mengunggah bukti…', true); await uploadProof(absenceId, input.files[0]); say('Bukti tersimpan', true); reload(); }
+      catch (e) { say(e.message); }
+    };
+    out.push(b, input);
+  }
+  return out;
+}
+
 let groups = [];
 async function loadGroups() {
   if (groups.length) return;
@@ -157,7 +203,11 @@ async function loadMyAbsences() {
   if (!['member', 'coach'].includes(me?.role)) return;
   try {
     const rows = await api('/absences/mine');
-    fill('myAbs', rows.length ? rows.map((x) => li(`${x.title} — ${fmt(x.starts_at)}: ${x.kind}, ${STATUS_ID[x.status]}${x.note ? ' ("' + x.note + '")' : ''}`)) : [li('Belum ada pengajuan')]);
+    fill('myAbs', rows.length ? rows.map((x) => {
+      const item = li(`${x.title} — ${fmt(x.starts_at)}: ${x.kind}, ${STATUS_ID[x.status]}${x.note ? ' ("' + x.note + '")' : ''} `);
+      item.append(...proofControls(x.id, x.has_proof, x.status !== 'approved', loadMyAbsences));
+      return item;
+    }) : [li('Belum ada pengajuan')]);
   } catch (e) { say(e.message); }
 }
 async function loadAbsSessions() {
@@ -181,6 +231,7 @@ async function loadAbsSessions() {
         b.onclick = async () => { try { await api(`/absences/${x.absence_id}/cancel`, {}); loadAbsSessions(); loadAbsPending(); } catch (e) { say(e.message); } };
         item.append(b);
       }
+      item.append(' ', ...proofControls(x.absence_id, x.has_proof, x.absence_status !== 'approved' || ['admin', 'coach'].includes(me.role), loadAbsSessions));
       return item;
     }) : [li('Belum ada')]);
   } catch (e) { say(e.message); }
@@ -191,6 +242,7 @@ async function loadAbsPending() {
     const rows = await api('/absences/pending');
     fill('absPending', rows.length ? rows.map((r) => {
       const item = li(`${r.user_name} (${r.user_role}${r.groups ? ', ' + r.groups : ''}) — ${r.kind} di ${r.title}, ${fmt(r.starts_at)}${r.note ? ': "' + r.note + '"' : ''} `);
+      item.append(...proofControls(r.id, r.has_proof, false, loadAbsPending), ' ');
       for (const [label, decision] of [['Setujui', 'approve'], ['Tolak', 'reject']]) {
         const b = Object.assign(document.createElement('button'), { textContent: label });
         b.style.width = 'auto'; b.style.marginLeft = '.3rem';
@@ -345,7 +397,14 @@ $('btnAbs').onclick = async () => {
     if (!$('aSession').value) throw new Error('Tidak ada sesi yang bisa dipilih');
     const r = await api('/absences', { training_id: Number($('aSession').value), kind: $('aKind').value, note: $('aNote').value, user_id: Number($('aWho').value) });
     $('aNote').value = '';
-    say(r.status === 'approved' ? 'Tercatat dan disetujui' : 'Diajukan, menunggu persetujuan', true);
+    let msg = r.status === 'approved' ? 'Tercatat dan disetujui' : 'Diajukan, menunggu persetujuan';
+    const f = $('aProof').files[0];
+    if (f) {
+      try { await uploadProof(r.id, f); msg += '. Bukti terunggah'; }
+      catch (e) { msg += `. Bukti GAGAL diunggah (${e.message}); unggah ulang dari daftar di bawah`; }
+      $('aProof').value = '';
+    }
+    say(msg, true);
     loadAbsSessions(); loadAbsPending();
   } catch (e) { say(e.message); }
 };
