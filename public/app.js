@@ -90,7 +90,7 @@ async function loadUsers() {
   $('kUser').replaceChildren(...classUsers.map((u) => Object.assign(opt(u), { textContent: `${u.name} (${u.role}${u.groups ? ', ' + u.groups : ', tanpa kelas'})` })));
   if (keep) $('kUser').value = keep;
   const hKeep = $('hUser').value;
-  $('hUser').replaceChildren(...classUsers.map((u) => Object.assign(opt(u), { value: u.id, textContent: `${u.name} (${u.username}, ${u.role}, ${u.has_phone ? 'ada nomor WA' : 'tanpa nomor WA'})` })));
+  $('hUser').replaceChildren(...classUsers.map((u) => Object.assign(opt(u), { value: u.id, textContent: `${u.name} (${u.username})${u.has_phone ? '' : ' · tanpa WA'}` })));
   if (hKeep) $('hUser').value = hKeep;
   showUserGroups();
 }
