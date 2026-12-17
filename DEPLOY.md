@@ -35,3 +35,9 @@ npm run dev
 - Hash password memakai PBKDF2 (maks. 100.000 iterasi di Workers); lebih lemah dari scrypt/argon2, jadi pakai password kuat.
 - Batas free plan Cloudflare berubah dari waktu ke waktu; cek halaman harga D1/Workers terbaru.
 - Menambah migrasi baru di kemudian hari harus dijalankan manual di D1 sebelum kode yang memakainya ter-deploy.
+
+
+## Lupa password lewat WhatsApp (migrasi 0006)
+1. Jalankan `migrations/0006_phone_reset.sql` di D1 Console **sebelum** versi baru tayang (menambah kolom `users.phone` dan tabel `password_resets`; aman untuk kode lama).
+2. Pilih penyedia WhatsApp dan buat akunnya sendiri (saya tidak bisa membuatkan). Untuk `fonnte`: di Settings → Variables and secrets tambahkan variabel biasa `WA_PROVIDER` = `fonnte` dan secret `WA_TOKEN` = token dari penyedia. Cocokkan format API di `src/whatsapp.js` dengan dokumentasi resmi penyedia sebelum mengandalkannya.
+3. Uji dengan akun yang nomornya Anda pegang: "Lupa password?" → kode harus masuk ke WhatsApp. Cek juga Logs Worker bila tidak masuk.
