@@ -60,7 +60,7 @@ async function init() {
   $('who').textContent = me.name; $('role').textContent = me.role;
   const staff = ['admin', 'coach'].includes(me.role);
   show('scanBox', ['member', 'coach'].includes(me.role));
-  show('coachBox', staff); show('adminBox', me.role === 'admin'); show('approvalBox', me.role === 'admin'); show('helpBox', me.role === 'admin');
+  show('coachBox', staff); show('adminBox', me.role === 'admin'); show('approvalBox', me.role === 'admin'); show('helpBox', me.role === 'admin'); show('leaveBox', me.role === 'admin');
   if (me.role === 'admin') loadUsers();
   show('histBox', ['member', 'coach'].includes(me.role));
   show('myAbsBox', ['member', 'coach'].includes(me.role)); show('absBox', true); show('absPendingBox', staff);
@@ -69,6 +69,9 @@ async function init() {
   if (staff) { defaultTimes(); loadTrainings(); $('rMonth').value ||= thisMonth(); loadReport(); }
   if (['member', 'coach'].includes(me.role)) loadHistory();
 }
+
+// Kembalikan pilihan sebelumnya hanya bila opsinya masih ada (kalau tidak, dropdown jadi kosong).
+const restore = (id, v) => { if (v && [...$(id).options].some((o) => o.value === v)) $(id).value = v; };
 
 async function loadUsers() {
   const users = await api('/users');
@@ -84,14 +87,19 @@ async function loadUsers() {
     item.append(act('Setujui', 'approve', u), act('Tolak', 'reject', u)); return item;
   }) : [li('Tidak ada')]);
   const opt = (u) => Object.assign(document.createElement('option'), { value: u.id, textContent: `${u.name} (${u.username})` });
-  const active = users.filter((u) => u.status === 'active');
+  const active = users.filter((u) => u.status === 'active' && !u.left_at);
+  const off = users.filter((u) => u.status === 'active' && u.left_at);
+  const keepL = $('lUser').value, keepO = $('lOff').value;
+  const label = (u) => Object.assign(opt(u), { textContent: `${u.name} (${u.username}, ${u.role})` });
+  $('lUser').replaceChildren(...active.map(label)); $('lOff').replaceChildren(...off.map(label));
+  restore('lUser', keepL); restore('lOff', keepO);
   classUsers = active.filter((u) => ['member', 'coach'].includes(u.role));
   const keep = $('kUser').value;
   $('kUser').replaceChildren(...classUsers.map((u) => Object.assign(opt(u), { textContent: `${u.name} (${u.role}${u.groups ? ', ' + u.groups : ', tanpa kelas'})` })));
-  if (keep) $('kUser').value = keep;
+  restore('kUser', keep);
   const hKeep = $('hUser').value;
   $('hUser').replaceChildren(...classUsers.map((u) => Object.assign(opt(u), { value: u.id, textContent: `${u.name} (${u.username})${u.has_phone ? '' : ' · tanpa WA'}` })));
-  if (hKeep) $('hUser').value = hKeep;
+  restore('hUser', hKeep);
   showUserGroups();
 }
 let classUsers = [];
@@ -267,6 +275,19 @@ $('btnReset').onclick = async () => {
     say('Password diubah. Silakan masuk dengan password baru.', true);
   } catch (e) { say(e.message); }
 };
+const userAction = (path, ask, sel, done) => async () => {
+  try {
+    const id = $(sel).value;
+    if (!id) throw new Error('Pilih pengguna dulu');
+    const name = $(sel).selectedOptions[0].textContent;
+    if (!confirm(`${ask}\n\n${name}`)) return;
+    await api(`/users/${id}/${path}`, {});
+    loadUsers(); say(done, true);
+  } catch (e) { say(e.message); }
+};
+$('btnLeave').onclick = userAction('deactivate', 'Nonaktifkan akun ini? Ia langsung keluar dari semua perangkat dan tidak masuk laporan bulanan lagi.', 'lUser', 'Akun dinonaktifkan');
+$('btnReact').onclick = userAction('reactivate', 'Aktifkan kembali akun ini?', 'lOff', 'Akun diaktifkan kembali');
+$('btnDelete').onclick = userAction('delete', 'HAPUS PERMANEN akun ini beserta seluruh riwayat absensi dan izin/sakitnya? Tidak bisa dibatalkan.', 'lOff', 'Akun dihapus permanen');
 $('btnTemp').onclick = async () => {
   try {
     if (!$('hUser').value) throw new Error('Pilih pengguna dulu');

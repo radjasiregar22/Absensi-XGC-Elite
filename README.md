@@ -58,11 +58,17 @@ di riwayatnya. Aturan hitung:
 - **Pengirim WhatsApp** diatur lewat variabel `WA_PROVIDER` dan secret `WA_TOKEN` (lihat DEPLOY.md). Adapter `fonnte` di `src/whatsapp.js` **ditulis dari ingatan dan belum diuji ke layanan sungguhan**; cocokkan dengan dokumentasi resmi sebelum dipakai. Tanpa `WA_PROVIDER`, tidak ada kode yang dikirim.
 - Risiko: gateway WhatsApp tidak resmi yang memakai nomor biasa bisa membuat nomor itu diblokir WhatsApp (saya tidak bisa memastikan kebijakan penyedia tertentu). Nomor WhatsApp pengguna adalah data pribadi; aplikasi tidak menampilkannya di daftar mana pun.
 
+## Anggota keluar
+Bagian admin "Anggota keluar / tidak aktif":
+- **Nonaktifkan:** akun langsung keluar dari semua perangkat, tidak bisa login, tidak muncul di laporan bulanan, dropdown izin/sakit, maupun bantuan admin. Riwayat absensinya **tetap tersimpan** dan akun bisa **diaktifkan kembali** kapan saja. Berlaku untuk member dan coach.
+- **Hapus permanen:** hanya untuk **member yang sudah nonaktif**. Menghapus akun beserta seluruh riwayat absensi, izin/sakit, dan kelasnya; tidak bisa dibatalkan. Coach tidak bisa dihapus permanen karena tercatat sebagai pembuat sesi, cukup dinonaktifkan. Username yang dihapus bisa dipakai lagi.
+- Migrasi `0007_left_at.sql` menambah kolom `users.left_at` (NULL = aktif).
+
 ## Belum ada (disengaja atau sisa pekerjaan)
 - Pembatalan sesi (sesi yang batal tetap dihitung; belum bisa dikeluarkan dari penyebut). Izin/sakit tidak punya lampiran (mis. surat dokter) maupun notifikasi.
 - Daftar kelas tetap (tidak bisa diubah dari aplikasi); mengubahnya butuh migrasi database.
 - Anak yang pindah kelas di tengah bulan: penyebut memakai kelas saat laporan dibuka, bukan riwayat kelas.
-- Reset password, ubah/hapus pengguna dan sesi.
+- Mengubah data pengguna lain (nama, username) dan membatalkan/menghapus sesi.
 - Sign up belum punya verifikasi email atau CAPTCHA (mis. Cloudflare Turnstile); persetujuan admin adalah satu-satunya penjaga.
 - Pembatas login: 5 gagal per IP+username → blokir 15 menit (disimpan di D1).
 - Deteksi fake GPS: tidak mungkin dijamin dari web; QR berganti dan radius hanya mengurangi risiko.

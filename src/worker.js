@@ -17,7 +17,7 @@ async function currentUser(env, req) {
   const sid = cookieOf(req, 'sid');
   if (!sid) return null;
   return env.DB.prepare(`SELECT u.id, u.username, u.name, u.role, (u.phone IS NOT NULL) AS has_phone FROM login_sessions s
-    JOIN users u ON u.id = s.user_id WHERE s.id=? AND s.expires_at > ? AND u.status='active'`).bind(sid, nowSec()).first();
+    JOIN users u ON u.id = s.user_id WHERE s.id=? AND s.expires_at > ? AND u.status='active' AND u.left_at IS NULL`).bind(sid, nowSec()).first();
 }
 function need(user, ...roles) {
   if (!user) throw new HttpError(401, 'Belum login');
@@ -85,7 +85,7 @@ async function monthlyReport(db, month, userId = null, groupId = null) {
          AND NOT EXISTS (SELECT 1 FROM attendance a2 WHERE a2.training_id=t.id AND a2.user_id=u.id)) AS izin,
       (SELECT count(*) FROM absences ab JOIN trainings t ON t.id=ab.training_id WHERE ab.user_id=u.id AND ab.status='approved' AND ab.kind='sakit' AND ${counted}
          AND NOT EXISTS (SELECT 1 FROM attendance a2 WHERE a2.training_id=t.id AND a2.user_id=u.id)) AS sakit
-    FROM users u WHERE u.status='active' AND u.role IN ('member','coach') AND (?4 IS NULL OR u.id=?4)
+    FROM users u WHERE u.status='active' AND u.left_at IS NULL AND u.role IN ('member','coach') AND (?4 IS NULL OR u.id=?4)
       AND (?5 IS NULL OR EXISTS (SELECT 1 FROM user_groups ug WHERE ug.user_id=u.id AND ug.group_id=?5))
     ORDER BY u.role, u.name`).bind(from, to, nowSec(), userId, groupId).all()).results;
   return rows.map((r) => {
@@ -117,7 +117,7 @@ async function absenceTarget(db, user, userIdParam) {
     id = userIdParam == null ? user.id : Number(userIdParam);
     if (!Number.isInteger(id)) throw new HttpError(400, 'user_id tidak valid');
   } else throw new HttpError(403, 'Tidak diizinkan');
-  const t = await db.prepare("SELECT id, name, role FROM users WHERE id=? AND status='active' AND role IN ('member','coach')").bind(id).first();
+  const t = await db.prepare("SELECT id, name, role FROM users WHERE id=? AND status='active' AND left_at IS NULL AND role IN ('member','coach')").bind(id).first();
   if (!t) throw new HttpError(404, 'Member atau coach tidak ditemukan');
   // Coach hanya mengurus member; izin sesama coach hanya oleh admin atau yang bersangkutan.
   if (user.role === 'coach' && t.role === 'coach' && t.id !== user.id) throw new HttpError(403, 'Tidak diizinkan');
@@ -146,6 +146,7 @@ async function route(req, env, url, user) {
     const ok = (await checkPassword(password, u ? u.password_hash : DUMMY_HASH)) && !!u;
     if (!ok) { await loginFail(db, key); throw new HttpError(401, 'Username atau password salah'); }
     if (u.status !== 'active') throw new HttpError(403, 'Akun Anda menunggu persetujuan admin');
+    if (u.left_at) throw new HttpError(403, 'Akun ini sudah tidak aktif. Hubungi admin.');
     await db.prepare('DELETE FROM login_attempts WHERE key=?').bind(key).run();
     const sid = randomId();
     await db.prepare('INSERT INTO login_sessions VALUES (?,?,?)').bind(sid, u.id, nowSec() + config.sessionTtlSec).run();
@@ -171,7 +172,7 @@ async function route(req, env, url, user) {
     // Jawaban selalu sama agar tidak membocorkan username mana yang ada atau punya nomor.
     const reply = json({ ok: true, message: 'Jika akun ditemukan dan punya nomor WhatsApp, kode dikirim. Kode berlaku 10 menit. Jika tidak masuk, hubungi admin.' });
     if (!uname || !waConfigured(env)) return reply;
-    const u = await db.prepare("SELECT id, phone FROM users WHERE username=? AND status='active' AND phone IS NOT NULL").bind(uname).first();
+    const u = await db.prepare("SELECT id, phone FROM users WHERE username=? AND status='active' AND left_at IS NULL AND phone IS NOT NULL").bind(uname).first();
     if (!u) return reply;
     const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000).padStart(6, '0');
     await db.prepare(`INSERT INTO password_resets (user_id, code_hash, expires_at, attempts) VALUES (?1,?2,?3,0)
@@ -193,7 +194,7 @@ async function route(req, env, url, user) {
     const key = `resetcf|${req.headers.get('CF-Connecting-IP') ?? 'unknown'}|${uname}`;
     if (await loginBlocked(db, key)) throw new HttpError(429, 'Terlalu banyak percobaan. Coba lagi 15 menit lagi.');
     const row = await db.prepare(`SELECT r.user_id, r.code_hash, r.expires_at, r.attempts FROM password_resets r
-      JOIN users u ON u.id=r.user_id WHERE u.username=? AND u.status='active'`).bind(uname).first();
+      JOIN users u ON u.id=r.user_id WHERE u.username=? AND u.status='active' AND u.left_at IS NULL`).bind(uname).first();
     if (!row || row.expires_at < nowSec() || row.attempts >= config.resetMaxAttempts || typeof code !== 'string' || !/^\d{6}$/.test(code)) {
       await loginFail(db, key); throw bad();
     }
@@ -299,16 +300,45 @@ async function route(req, env, url, user) {
     return json((await db.prepare('SELECT id, name FROM class_groups ORDER BY sort').all()).results);
   if (m === 'GET' && p === '/api/users') {
     need(user, 'admin');
-    const rows = (await db.prepare(`SELECT u.id, u.username, u.name, u.role, u.status, (u.phone IS NOT NULL) AS has_phone, ${GROUP_NAMES_OF_USER} AS groups, ${GROUP_IDS_OF_USER} AS gids
+    const rows = (await db.prepare(`SELECT u.id, u.username, u.name, u.role, u.status, (u.phone IS NOT NULL) AS has_phone, u.left_at, ${GROUP_NAMES_OF_USER} AS groups, ${GROUP_IDS_OF_USER} AS gids
       FROM users u WHERE u.role IN ('member','coach') ORDER BY u.status DESC, u.name LIMIT 500`).all()).results;
     return json(rows.map(({ gids, has_phone, ...r }) => ({ ...r, has_phone: !!has_phone, group_ids: idList(gids) })));
   }
   let a;
+  // --- Anggota keluar: nonaktifkan (bisa dibatalkan), atau hapus permanen (hanya member yang sudah nonaktif) ---
+  if (m === 'POST' && (a = p.match(/^\/api\/users\/(\d+)\/(deactivate|reactivate|delete)$/))) {
+    need(user, 'admin');
+    const id = Number(a[1]);
+    const t = await db.prepare("SELECT id, role, left_at FROM users WHERE id=? AND role IN ('member','coach') AND status='active'").bind(id).first();
+    if (!t) throw new HttpError(404, 'Member atau coach tidak ditemukan');
+    if (a[2] === 'deactivate') {
+      if (t.left_at) throw new HttpError(409, 'Sudah nonaktif');
+      await db.batch([
+        db.prepare('UPDATE users SET left_at=? WHERE id=?').bind(nowSec(), id),
+        db.prepare('DELETE FROM login_sessions WHERE user_id=?').bind(id),
+        db.prepare('DELETE FROM password_resets WHERE user_id=?').bind(id),
+      ]);
+    } else if (a[2] === 'reactivate') {
+      if (!t.left_at) throw new HttpError(409, 'Akun masih aktif');
+      await db.prepare('UPDATE users SET left_at=NULL WHERE id=?').bind(id).run();
+    } else {
+      if (!t.left_at) throw new HttpError(409, 'Nonaktifkan dulu sebelum menghapus');
+      if (t.role !== 'member') throw new HttpError(400, 'Coach tidak bisa dihapus permanen (ia pencatat sesi); cukup nonaktifkan');
+      // Riwayat absensi ikut terhapus. Izin/sakit dan kelas ikut lewat ON DELETE CASCADE.
+      await db.batch([
+        db.prepare('DELETE FROM attendance WHERE user_id=?').bind(id),
+        db.prepare('DELETE FROM parent_links WHERE member_id=? OR parent_id=?').bind(id, id),
+        db.prepare('DELETE FROM login_sessions WHERE user_id=?').bind(id),
+        db.prepare("DELETE FROM users WHERE id=? AND role='member' AND left_at IS NOT NULL").bind(id),
+      ]);
+    }
+    return json({ ok: true });
+  }
   // --- Bantuan admin untuk anggota/coach: password sementara dan nomor WhatsApp ---
   if (m === 'POST' && (a = p.match(/^\/api\/users\/(\d+)\/(reset-password|phone)$/))) {
     need(user, 'admin');
     const id = Number(a[1]);
-    const target = await db.prepare("SELECT id FROM users WHERE id=? AND role IN ('member','coach') AND status='active'").bind(id).first();
+    const target = await db.prepare("SELECT id FROM users WHERE id=? AND role IN ('member','coach') AND status='active' AND left_at IS NULL").bind(id).first();
     if (!target) throw new HttpError(404, 'Member atau coach aktif tidak ditemukan');
     if (a[2] === 'phone') {
       const phone = normalizePhone(body.phone);
@@ -441,7 +471,7 @@ async function route(req, env, url, user) {
   if (m === 'GET' && p === '/api/members') {
     need(user, 'admin', 'coach');
     const rows = (await db.prepare(`SELECT u.id, u.name, u.role, ${GROUP_NAMES_OF_USER} AS groups FROM users u
-      WHERE u.status='active' AND u.role IN ('member','coach') ORDER BY u.role, u.name LIMIT 500`).all()).results;
+      WHERE u.status='active' AND u.left_at IS NULL AND u.role IN ('member','coach') ORDER BY u.role, u.name LIMIT 500`).all()).results;
     return json(rows);
   }
   if (m === 'GET' && p === '/api/absence-options') {

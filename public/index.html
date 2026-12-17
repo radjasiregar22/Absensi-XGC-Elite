@@ -142,6 +142,19 @@
     <small>Password sementara hanya tampil sekali dan mencabut semua sesi login pengguna itu. Berikan ke pengguna secara pribadi dan minta menggantinya di bagian "Ganti password".</small>
   </section>
 
+  <section id="leaveBox" hidden>
+    <h2>Anggota keluar / tidak aktif</h2>
+    <label for="lUser">Member atau coach aktif</label>
+    <select id="lUser"></select>
+    <button id="btnLeave">Nonaktifkan (sudah keluar)</button>
+    <label for="lOff">Sudah nonaktif</label>
+    <select id="lOff"></select>
+    <button id="btnReact">Aktifkan kembali</button>
+    <button id="btnDelete">Hapus permanen</button>
+    <small>Nonaktif: tidak bisa login dan tidak masuk laporan bulanan, riwayatnya tetap tersimpan dan bisa diaktifkan kembali.
+    Hapus permanen (hanya member nonaktif) menghapus akun beserta seluruh riwayat absensi dan izin/sakitnya, tidak bisa dibatalkan.</small>
+  </section>
+
   <section id="approvalBox" hidden>
     <h2>Menunggu persetujuan</h2>
     <ul id="pending"></ul>

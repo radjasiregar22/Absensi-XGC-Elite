@@ -637,3 +637,40 @@ test('ganti password sendiri: butuh password saat ini; perangkat lain keluar', a
   assert.equal((await call('/api/login', { body: { username: 'budi', password: 'baru-12345' }, ip: '71.0.0.3' })).status, 200);
   await db.prepare("UPDATE users SET password_hash=? WHERE username='budi'").bind(pwHash).run();
 });
+
+// ---- Anggota keluar: nonaktifkan, aktifkan kembali, hapus permanen ----
+test('anggota keluar: nonaktif tak bisa login/muncul di laporan; hapus permanen hanya member nonaktif', async () => {
+  await db.prepare("INSERT INTO users (id,username,name,role,password_hash,active_since) VALUES (80,'keluar','Keluar','member',?,1),(81,'pelatihlama','Pelatih Lama','coach',?,1)").bind(pwHash, pwHash).run();
+  const sid = 480; await mkTrainingAt(sid, nowS() - 7200);
+  await db.prepare('INSERT INTO attendance (training_id,user_id,checked_at,lat,lng,accuracy_m,distance_m) VALUES (?,?,?,?,?,?,?)').bind(sid, 80, nowS(), 0, 0, 5, 5).run();
+  const a = await adminLogin('72.0.0.1');
+  const k = await login('keluar', '72.0.0.2');
+  const act = (id, what, cookie = a.cookie) => call(`/api/users/${id}/${what}`, { cookie, body: {} });
+  // hak akses
+  assert.equal((await act(80, 'deactivate', k.cookie)).status, 403);
+  assert.equal((await act(1, 'deactivate')).status, 404);                       // admin tak bisa dinonaktifkan
+  assert.equal((await act(80, 'delete')).status, 409);                          // harus nonaktif dulu
+  assert.equal((await act(80, 'reactivate')).status, 409);                      // belum nonaktif
+  // nonaktifkan
+  assert.equal((await act(80, 'deactivate')).status, 200);
+  assert.equal((await act(80, 'deactivate')).status, 409);
+  assert.equal((await call('/api/me', { cookie: k.cookie })).status, 401);      // sesi dicabut
+  assert.equal((await call('/api/login', { body: { username: 'keluar', password: 'password123' }, ip: '72.0.0.3' })).status, 403);
+  const rep = (await call('/api/reports/monthly?month=' + new Date().toISOString().slice(0, 7), { cookie: a.cookie })).data;
+  assert.ok(!rep.rows.some((x) => x.id === 80));                                // tak masuk laporan
+  const list = (await call('/api/users', { cookie: a.cookie })).data.find((u) => u.id === 80);
+  assert.ok(list.left_at);                                                      // masih ada di daftar admin
+  assert.equal((await call('/api/absence-options?user_id=80', { cookie: a.cookie })).status, 404);
+  assert.equal((await db.prepare('SELECT count(*) c FROM attendance WHERE user_id=80').first()).c, 1); // riwayat tetap
+  // aktifkan kembali
+  assert.equal((await act(80, 'reactivate')).status, 200);
+  assert.equal((await call('/api/login', { body: { username: 'keluar', password: 'password123' }, ip: '72.0.0.4' })).status, 200);
+  // hapus permanen: member nonaktif saja; coach tidak
+  assert.equal((await act(80, 'deactivate')).status, 200);
+  assert.equal((await act(81, 'deactivate')).status, 200);
+  assert.equal((await act(81, 'delete')).status, 400);
+  assert.equal((await act(80, 'delete')).status, 200);
+  assert.equal((await db.prepare('SELECT count(*) c FROM users WHERE id=80').first()).c, 0);
+  assert.equal((await db.prepare('SELECT count(*) c FROM attendance WHERE user_id=80').first()).c, 0);
+  assert.equal((await act(80, 'delete')).status, 404);
+});
