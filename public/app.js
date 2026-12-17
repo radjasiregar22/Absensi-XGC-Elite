@@ -1,7 +1,7 @@
 const $ = (id) => document.getElementById(id);
 const show = (id, on) => ($(id).hidden = !on);
 const say = (text, ok) => { $('msg').textContent = text; $('msg').className = ok ? 'ok' : 'err'; };
-const fmt = (s) => new Date(s * 1000).toLocaleString('id-ID');
+const fmt = (s) => new Date(s * 1000).toLocaleString('id-ID', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }); // tanpa detik
 
 async function api(path, body) {
   const r = await fetch('/api' + path, body === undefined ? {} : {
@@ -59,11 +59,10 @@ const uploadProof = async (absenceId, file) => api(`/absences/${absenceId}/proof
 /** Tautan lihat bukti dan tombol unggah/ganti untuk satu pengajuan. */
 function proofControls(absenceId, hasProof, canUpload, reload) {
   const out = [];
-  if (hasProof) out.push(Object.assign(document.createElement('a'), { href: `/api/absences/${absenceId}/proof`, target: '_blank', rel: 'noopener', textContent: 'Lihat bukti' }));
+  if (hasProof) out.push(Object.assign(document.createElement('a'), { className: 'btn', href: `/api/absences/${absenceId}/proof`, target: '_blank', rel: 'noopener', textContent: 'Lihat bukti' }));
   if (canUpload) {
     const input = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*,application/pdf', hidden: true });
     const b = Object.assign(document.createElement('button'), { textContent: hasProof ? 'Ganti bukti' : 'Unggah bukti' });
-    b.style.width = 'auto'; b.style.marginLeft = '.4rem';
     b.onclick = () => input.click();
     input.onchange = async () => {
       if (!input.files[0]) return;
@@ -73,6 +72,21 @@ function proofControls(absenceId, hasProof, canUpload, reload) {
     out.push(b, input);
   }
   return out;
+}
+
+// Kartu satu pengajuan izin/sakit: judul, waktu, label jenis/status, alasan, dan baris tombol.
+const STATUS_PILL = { pending: ['wait', 'Menunggu persetujuan'], approved: ['ok', 'Disetujui'], rejected: ['no', 'Ditolak'] };
+function absCard({ head, sub, kind, status, note, actions }) {
+  const el = (tag, cls, text) => Object.assign(document.createElement(tag), { className: cls ?? '', textContent: text ?? '' });
+  const item = el('li', 'abs');
+  item.append(el('div', 'abs-h', head), el('div', 'abs-sub', sub));
+  const pills = el('div', 'pills');
+  pills.append(el('span', 'pill', kind === 'sakit' ? 'Sakit' : 'Izin'), el('span', `pill ${STATUS_PILL[status][0]}`, STATUS_PILL[status][1]));
+  item.append(pills);
+  if (note) item.append(el('div', 'abs-note', `“${note}”`));
+  const bar = el('div', 'actions'); bar.append(...actions);
+  item.append(bar);
+  return item;
 }
 
 let groups = [];
@@ -110,7 +124,7 @@ async function init() {
   show('coachBox', staff); show('adminBox', me.role === 'admin'); show('approvalBox', me.role === 'admin'); show('helpBox', me.role === 'admin'); show('leaveBox', me.role === 'admin');
   if (me.role === 'admin') loadUsers();
   show('histBox', ['member', 'coach'].includes(me.role));
-  show('myAbsBox', ['member', 'coach'].includes(me.role)); show('absBox', true); show('absPendingBox', staff);
+  show('myAbsBox', me.role === 'coach'); show('absBox', true); show('absPendingBox', staff);
   loadAbsence(); if (staff) loadAbsPending();
   show('reportBox', staff); show('classBox', me.role === 'admin');
   if (staff) { defaultTimes(); loadTrainings(); $('rMonth').value ||= thisMonth(); loadReport(); }
@@ -203,11 +217,10 @@ async function loadMyAbsences() {
   if (!['member', 'coach'].includes(me?.role)) return;
   try {
     const rows = await api('/absences/mine');
-    fill('myAbs', rows.length ? rows.map((x) => {
-      const item = li(`${x.title} — ${fmt(x.starts_at)}: ${x.kind}, ${STATUS_ID[x.status]}${x.note ? ' ("' + x.note + '")' : ''} `);
-      item.append(...proofControls(x.id, x.has_proof, x.status !== 'approved', loadMyAbsences));
-      return item;
-    }) : [li('Belum ada pengajuan')]);
+    fill('myAbs', rows.length ? rows.map((x) => absCard({
+      head: x.title, sub: fmt(x.starts_at), kind: x.kind, status: x.status, note: x.note,
+      actions: proofControls(x.id, x.has_proof, x.status !== 'approved', loadMyAbsences),
+    })    ) : [li('Belum ada pengajuan')]);
   } catch (e) { say(e.message); }
 }
 async function loadAbsSessions() {
@@ -222,17 +235,15 @@ async function loadAbsSessions() {
       value: x.id, textContent: `${x.title}${x.groups ? ' [' + x.groups + ']' : ''} — ${fmt(x.starts_at)}${x.absence_status ? ' (' + x.absence_kind + ', ' + STATUS_ID[x.absence_status] + ')' : ''}`,
     })));
     const rows = sessions.filter((x) => x.absence_id);
+    const mayChange = (x) => x.absence_status !== 'approved' || ['admin', 'coach'].includes(me.role);  // server juga menegakkan ini
     fill('aList', rows.length ? rows.map((x) => {
-      const item = li(`${x.title} — ${fmt(x.starts_at)}: ${x.absence_kind}, ${STATUS_ID[x.absence_status]}${x.absence_note ? ' ("' + x.absence_note + '")' : ''} `);
-      // Setelah disetujui, hanya staf yang boleh membatalkan (server juga menegakkan ini).
-      if (x.absence_status !== 'approved' || ['admin', 'coach'].includes(me.role)) {
-        const b = Object.assign(document.createElement('button'), { textContent: 'Batalkan' });
-        b.style.width = 'auto';
+      const actions = proofControls(x.absence_id, x.has_proof, mayChange(x), loadAbsSessions);
+      if (mayChange(x)) {
+        const b = Object.assign(document.createElement('button'), { textContent: 'Batalkan', className: 'danger' });
         b.onclick = async () => { try { await api(`/absences/${x.absence_id}/cancel`, {}); loadAbsSessions(); loadAbsPending(); } catch (e) { say(e.message); } };
-        item.append(b);
+        actions.push(b);
       }
-      item.append(' ', ...proofControls(x.absence_id, x.has_proof, x.absence_status !== 'approved' || ['admin', 'coach'].includes(me.role), loadAbsSessions));
-      return item;
+      return absCard({ head: x.title, sub: fmt(x.starts_at), kind: x.absence_kind, status: x.absence_status, note: x.absence_note, actions });
     }) : [li('Belum ada')]);
   } catch (e) { say(e.message); }
 }
@@ -241,15 +252,13 @@ async function loadAbsPending() {
   try {
     const rows = await api('/absences/pending');
     fill('absPending', rows.length ? rows.map((r) => {
-      const item = li(`${r.user_name} (${r.user_role}${r.groups ? ', ' + r.groups : ''}) — ${r.kind} di ${r.title}, ${fmt(r.starts_at)}${r.note ? ': "' + r.note + '"' : ''} `);
-      item.append(...proofControls(r.id, r.has_proof, false, loadAbsPending), ' ');
+      const actions = proofControls(r.id, r.has_proof, false, loadAbsPending);
       for (const [label, decision] of [['Setujui', 'approve'], ['Tolak', 'reject']]) {
-        const b = Object.assign(document.createElement('button'), { textContent: label });
-        b.style.width = 'auto'; b.style.marginLeft = '.3rem';
+        const b = Object.assign(document.createElement('button'), { textContent: label, className: decision === 'reject' ? 'danger' : '' });
         b.onclick = async () => { try { await api(`/absences/${r.id}/decide`, { decision }); loadAbsPending(); loadAbsSessions(); } catch (e) { say(e.message); } };
-        item.append(b);
+        actions.push(b);
       }
-      return item;
+      return absCard({ head: `${r.user_name} (${r.user_role}${r.groups ? ', ' + r.groups : ''})`, sub: `${r.title} — ${fmt(r.starts_at)}`, kind: r.kind, status: 'pending', note: r.note, actions });
     }) : [li('Tidak ada')]);
   } catch (e) { say(e.message); }
 }
@@ -392,7 +401,7 @@ $('btnSetup').onclick = async () => {
 };
 window.addEventListener('hashchange', init);
 $('aWho').onchange = loadAbsSessions;
-const showProofName = () => { $('aProofName').textContent = $('aProof').files[0]?.name ?? 'Belum ada file dipilih'; };
+const showProofName = () => { $('aProofName').textContent = $('aProof').files[0]?.name ?? 'Belum ada file'; };
 $('btnPickProof').onclick = () => $('aProof').click();
 $('aProof').onchange = showProofName;
 $('btnAbs').onclick = async () => {
