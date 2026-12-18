@@ -225,12 +225,16 @@ function renderDash(rows) {
     el('h3', '', 'Peringkat kehadiran'), rank);
 }
 
-$('btnDash').onclick = () => {
-  const open = $('dash').hidden;
-  $('dash').hidden = !open;
-  $('btnDash').textContent = open ? 'Sembunyikan dashboard' : 'Lihat dashboard';
-  $('btnDash').setAttribute('aria-expanded', String(open));
-};
+function toggler(btn, box, onText, offText) {
+  $(btn).onclick = () => {
+    const open = $(box).hidden;
+    $(box).hidden = !open;
+    $(btn).textContent = open ? onText : offText;
+    $(btn).setAttribute('aria-expanded', String(open));
+  };
+}
+toggler('btnDash', 'dash', 'Sembunyikan dashboard', 'Lihat dashboard');
+toggler('btnDetail', 'detailWrap', 'Sembunyikan rincian per orang', 'Lihat rincian per orang');
 
 async function loadReport() {
   const month = $('rMonth').value || thisMonth();
