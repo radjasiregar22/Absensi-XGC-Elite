@@ -191,8 +191,7 @@ function bar(name, p, color, label) {
 function renderDash(rows) {
   const box = $('dash');
   const withData = rows.filter((r) => r.percent !== null);
-  if (!withData.length) { box.hidden = true; return; }
-  box.hidden = false;
+  if (!withData.length) { box.replaceChildren(el('p', '', 'Belum ada data persentase untuk bulan/kelas ini.')); return; }
   const sum = (k) => rows.reduce((a, r) => a + r[k], 0);
   const hadir = sum('attended'), izin = sum('izin'), sakit = sum('sakit'), alpa = sum('alpa'), slots = hadir + izin + sakit + alpa;
   const avg = withData.reduce((a, r) => a + r.percent, 0) / withData.length;
@@ -225,6 +224,13 @@ function renderDash(rows) {
     ...(perClass.size > 1 ? [el('h3', '', 'Rata-rata per kelas'), classBox] : []),
     el('h3', '', 'Peringkat kehadiran'), rank);
 }
+
+$('btnDash').onclick = () => {
+  const open = $('dash').hidden;
+  $('dash').hidden = !open;
+  $('btnDash').textContent = open ? 'Sembunyikan dashboard' : 'Lihat dashboard';
+  $('btnDash').setAttribute('aria-expanded', String(open));
+};
 
 async function loadReport() {
   const month = $('rMonth').value || thisMonth();
