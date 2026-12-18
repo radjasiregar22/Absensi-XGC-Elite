@@ -795,3 +795,13 @@ test('bukti izin/sakit: unggah, validasi isi file, hak lihat, penggantian, dan t
   assert.equal((await call(`/api/absences/99999/proof`, { cookie: a.cookie })).status, 404);
   await db.prepare('DELETE FROM absences WHERE training_id IN (495,496)').run();
 });
+
+test('status WhatsApp: hanya admin, tanpa membocorkan token', async () => {
+  const a = await adminLogin('71.0.0.1');
+  const r = await call('/api/wa-status', { cookie: a.cookie });
+  assert.equal(r.status, 200);
+  assert.deepEqual(Object.keys(r.data).sort(), ['has_token', 'provider', 'ready']);
+  const m = await login('budi', '71.0.0.2');
+  assert.equal((await call('/api/wa-status', { cookie: m.cookie })).status, 403);
+  assert.equal((await call('/api/wa-status')).status, 401);
+});

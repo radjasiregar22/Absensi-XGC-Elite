@@ -337,6 +337,10 @@ async function route(req, env, url, user) {
   }
   if (m === 'GET' && p === '/api/groups') // publik: dipakai form sign up sebelum login
     return json((await db.prepare('SELECT id, name FROM class_groups ORDER BY sort').all()).results);
+  if (m === 'GET' && p === '/api/wa-status') { // hanya status siap/belum; tidak pernah mengembalikan token
+    need(user, 'admin');
+    return json({ ready: waConfigured(env), provider: env.WA_PROVIDER || null, has_token: !!env.WA_TOKEN });
+  }
   if (m === 'GET' && p === '/api/users') {
     need(user, 'admin');
     const rows = (await db.prepare(`SELECT u.id, u.username, u.name, ${ROLE_LABEL} AS role, u.status, (u.phone IS NOT NULL) AS has_phone, u.left_at, ${GROUP_NAMES_OF_USER} AS groups, ${GROUP_IDS_OF_USER} AS gids

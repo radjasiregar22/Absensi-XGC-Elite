@@ -122,7 +122,7 @@ async function init() {
   const staff = ['admin', 'coach'].includes(me.role);
   show('scanBox', ['member', 'coach'].includes(me.role));
   show('coachBox', staff); show('adminBox', me.role === 'admin'); show('approvalBox', me.role === 'admin'); show('helpBox', me.role === 'admin'); show('leaveBox', me.role === 'admin');
-  if (me.role === 'admin') loadUsers();
+  if (me.role === 'admin') { loadUsers(); loadWa(); }
   show('histBox', ['member', 'coach'].includes(me.role));
   show('myAbsBox', me.role === 'coach'); show('absBox', true); show('absPendingBox', staff);
   loadAbsence(); if (staff) loadAbsPending();
@@ -134,6 +134,15 @@ async function init() {
 // Kembalikan pilihan sebelumnya hanya bila opsinya masih ada (kalau tidak, dropdown jadi kosong).
 const restore = (id, v) => { if (v && [...$(id).options].some((o) => o.value === v)) $(id).value = v; };
 
+async function loadWa() {
+  const el = $('waStatus');
+  try {
+    const w = await api('/wa-status');
+    el.textContent = w.ready ? `Status WhatsApp: siap (${w.provider}). Kode lupa password dikirim otomatis.`
+      : `Status WhatsApp: belum diatur${w.provider && !w.has_token ? ' (WA_TOKEN belum ada)' : ''}. Kode tidak terkirim; gunakan password sementara di bawah.`;
+    el.style.color = w.ready ? '#1a7f37' : '#b42318';
+  } catch { el.textContent = 'Status WhatsApp: tidak bisa diperiksa'; }
+}
 async function loadUsers() {
   const users = await api('/users');
   const act = (label, path, u) => {
