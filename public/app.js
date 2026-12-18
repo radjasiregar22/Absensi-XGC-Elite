@@ -178,12 +178,61 @@ function showUserGroups() {
   setChecked('kGroups', u ? u.group_ids : []);
 }
 
+const BAND = [['#2e9e4f', 'baik (≥80%)'], ['#e0a800', 'cukup (60–79%)'], ['#d6393f', 'rendah (<60%)'], ['#aaa', 'belum ada data']];
+const band = (p) => (p === null ? 3 : p >= 80 ? 0 : p >= 60 ? 1 : 2);
+const el = (tag, cls, text) => Object.assign(document.createElement(tag), cls ? { className: cls } : {}, text !== undefined ? { textContent: text } : {});
+const f1 = (n) => (Math.round(n * 10) / 10).toString().replace('.', ',');
+function bar(name, p, color, label) {
+  const row = el('div', 'bar'), track = el('div', 'track'), fl = el('div', 'fillb');
+  fl.style.width = `${p === null ? 0 : Math.min(100, p)}%`; fl.style.background = color; track.append(fl);
+  row.append(el('span', 'nm', name), track, el('span', 'v', label ?? (p === null ? '–' : `${f1(p)}%`)));
+  row.title = name; return row;
+}
+function renderDash(rows) {
+  const box = $('dash');
+  const withData = rows.filter((r) => r.percent !== null);
+  if (!withData.length) { box.hidden = true; return; }
+  box.hidden = false;
+  const sum = (k) => rows.reduce((a, r) => a + r[k], 0);
+  const hadir = sum('attended'), izin = sum('izin'), sakit = sum('sakit'), alpa = sum('alpa'), slots = hadir + izin + sakit + alpa;
+  const avg = withData.reduce((a, r) => a + r.percent, 0) / withData.length;
+  const cards = el('div', 'cards');
+  const card = (cls, big, small) => { const c = el('div', 'card ' + cls); c.append(el('b', '', big), el('small', '', small)); return c; };
+  cards.append(
+    card('big', `${f1(avg)}%`, `Rata-rata kehadiran (${withData.length} orang, tiap orang bobot sama)`),
+    card('', String(hadir), 'Total hadir'), card('', String(alpa), 'Total alpa (tanpa keterangan)'),
+    card('', String(izin), 'Izin disetujui'), card('', String(sakit), 'Sakit disetujui'));
+  const stack = el('div', 'stack');
+  [[hadir, '#2e9e4f'], [izin, '#4a7bd0'], [sakit, '#8a5cc7'], [alpa, '#d6393f']].forEach(([n, c]) => {
+    const i = el('i'); i.style.width = `${slots ? (n * 100) / slots : 0}%`; i.style.background = c; stack.append(i);
+  });
+  const legend = el('div', 'legend');
+  [['Hadir', '#2e9e4f'], ['Izin', '#4a7bd0'], ['Sakit', '#8a5cc7'], ['Alpa', '#d6393f']].forEach(([t, c]) => { const sp = el('span', '', t); sp.style.setProperty('--c', c); legend.append(sp); });
+  const dist = [0, 0, 0, 0]; rows.forEach((r) => dist[band(r.percent)]++);
+  const distBox = el('div');
+  BAND.forEach(([c, t], i) => { if (dist[i]) distBox.append(bar(t, (dist[i] * 100) / rows.length, c, `${dist[i]} org`)); });
+  // rata-rata per kelas (hanya orang yang punya data; satu orang bisa masuk beberapa kelas)
+  const perClass = new Map();
+  withData.forEach((r) => (r.groups ? r.groups.split(', ') : ['Tanpa kelas']).forEach((g) => { const a = perClass.get(g) || []; a.push(r.percent); perClass.set(g, a); }));
+  const classBox = el('div');
+  [...perClass].map(([g, a]) => [g, a.reduce((x, y) => x + y, 0) / a.length]).sort((a, b) => b[1] - a[1])
+    .forEach(([g, v]) => classBox.append(bar(g, v, BAND[band(v)][0])));
+  const rank = el('div');
+  [...rows].sort((a, b) => (b.percent ?? -1) - (a.percent ?? -1) || a.name.localeCompare(b.name))
+    .forEach((r) => rank.append(bar(r.name, r.percent, BAND[band(r.percent)][0])));
+  box.replaceChildren(cards, el('h3', '', 'Komposisi seluruh sesi'), stack, legend,
+    el('h3', '', 'Sebaran orang menurut persen'), distBox,
+    ...(perClass.size > 1 ? [el('h3', '', 'Rata-rata per kelas'), classBox] : []),
+    el('h3', '', 'Peringkat kehadiran'), rank);
+}
+
 async function loadReport() {
   const month = $('rMonth').value || thisMonth();
   const q = `month=${encodeURIComponent(month)}${$('rGroup').value ? '&group=' + $('rGroup').value : ''}`;
   $('csvLink').href = `/api/reports/monthly?${q}&format=csv`;
   try {
     const { rows } = await api(`/reports/monthly?${q}`);
+    renderDash(rows);
     fill('report', rows.length ? rows.map((r) => {
       const item = li(`${r.name} (${r.role}${r.groups ? ', ' + r.groups : ''}) — ${pct(r)}`);
       if (r.sessions.length) {

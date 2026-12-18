@@ -23,6 +23,21 @@
   .pills{display:flex;flex-wrap:wrap;gap:.3rem;margin:.2rem 0}
   .pill{display:inline-block;padding:.1rem .55rem;border-radius:999px;font-size:.8rem;font-weight:600;background:#e6e6e6;color:#333}
   .pill.wait{background:#fff1cc;color:#7a5800}.pill.ok{background:#d9f2e0;color:#0a6b27}.pill.no{background:#fadadd;color:#a1122a}
+  .dash{margin:.6rem 0}
+  .cards{display:grid;grid-template-columns:1fr 1fr;gap:.5rem}
+  .card{border:1px solid #ddd;border-radius:8px;padding:.5rem .6rem;background:#fafafa}
+  .card b{display:block;font-size:1.5rem;line-height:1.2}.card small{color:#555}
+  .card.big{grid-column:1/-1}.card.big b{font-size:2.2rem}
+  .stack{display:flex;height:14px;border-radius:7px;overflow:hidden;background:#e6e6e6;margin:.3rem 0}
+  .stack i{display:block;height:100%}
+  .legend{display:flex;flex-wrap:wrap;gap:.2rem .8rem;font-size:.8rem;margin:.2rem 0}
+  .legend span::before{content:"";display:inline-block;width:.7rem;height:.7rem;border-radius:2px;margin-right:.3rem;background:var(--c);vertical-align:-1px}
+  .bar{display:grid;grid-template-columns:7.5rem 1fr 3.2rem;align-items:center;gap:.4rem;font-size:.85rem;margin:.2rem 0}
+  .bar .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .bar .track{background:#e9e9e9;border-radius:5px;height:12px;overflow:hidden}
+  .bar .fillb{height:100%;border-radius:5px}
+  .bar .v{text-align:right;font-weight:600}
+  .dash h3{font-size:1rem;margin:.9rem 0 .3rem}
   .actions{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.5rem}
   .actions button,.actions .btn{width:auto;margin:0;padding:.35rem .75rem;font-size:.9rem;border:1px solid #888;border-radius:6px;background:#efefef;color:#000;text-decoration:none;line-height:1.3}
   .actions .danger{border-color:#c33;color:#a1122a}
@@ -130,9 +145,11 @@
     <input id="rMonth" type="month">
     <label for="rGroup">Kelas</label>
     <select id="rGroup"><option value="">Semua kelas</option></select>
+    <div id="dash" class="dash" hidden></div>
+    <h3>Rincian per orang</h3>
     <ul id="report"></ul>
     <a id="csvLink" href="#" download>Unduh CSV</a>
-    <br><small>Persen = sesi yang dihadiri ÷ sesi yang sudah selesai pada bulan itu, dihitung sejak akun aktif.
+    <br><small>Warna dashboard (hijau ≥80%, kuning 60–79%, merah &lt;60%) hanya patokan tampilan, bukan aturan klub. Persen = sesi yang dihadiri ÷ sesi yang sudah selesai pada bulan itu, dihitung sejak akun aktif.
     Izin/sakit yang disetujui tidak mengurangi persen; "–" berarti semua sesinya dimaafkan atau belum ada sesi selesai. Sesi dihitung menurut kelas. Bulan mengikuti waktu WIB.</small>
   </section>
 
