@@ -10,6 +10,7 @@ export const config = {
   signupMaxPerHour: 5,                   // per IP
   absenceDaysAfter: 7,                   // izin/sakit boleh diajukan sampai 7 hari setelah sesi selesai
   absenceNoteMax: 200,
+  avatarMaxBytes: 150_000,               // foto profil (klien mengecilkan ke 256x256 JPEG)
   absenceProofMaxBytes: 700_000,         // bukti izin/sakit: foto/PDF maks. ~700 KB (batas baris D1 ~2 MB, disimpan base64)
   // Kebijakan persen: false = izin/sakit yang DISETUJUI dikeluarkan dari penyebut (tidak mengurangi persen).
   // true = tetap dihitung tidak hadir (hanya ditampilkan terpisah).
