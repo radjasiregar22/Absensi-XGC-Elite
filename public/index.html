@@ -23,6 +23,8 @@
   .pills{display:flex;flex-wrap:wrap;gap:.3rem;margin:.2rem 0}
   .pill{display:inline-block;padding:.1rem .55rem;border-radius:999px;font-size:.8rem;font-weight:600;background:#e6e6e6;color:#333}
   .pill.wait{background:#fff1cc;color:#7a5800}.pill.ok{background:#d9f2e0;color:#0a6b27}.pill.no{background:#fadadd;color:#a1122a}
+  .ava{width:40px;height:40px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:.4rem;background:#e6e6e6}
+  .ava.lg{width:72px;height:72px;display:block;margin:.3rem 0}
   .dash{margin:.6rem 0}
   .cards{display:grid;grid-template-columns:1fr 1fr;gap:.5rem}
   .card{border:1px solid #ddd;border-radius:8px;padding:.5rem .6rem;background:#fafafa}
@@ -101,6 +103,11 @@
   <input id="sPass" type="password" placeholder="Password (min. 8)" autocomplete="new-password">
   <input id="sPhone" type="tel" placeholder="No. WhatsApp (contoh 081234567890)" autocomplete="tel" inputmode="tel">
   <small>Dipakai untuk kode verifikasi jika lupa password.</small>
+  <label for="btnPickS">Foto profil (opsional)</label>
+  <img id="sPhotoPrev" class="ava lg" alt="" hidden>
+  <input id="sPhoto" type="file" accept="image/*" hidden>
+  <div class="pick"><button type="button" id="btnPickS">Pilih foto</button><small id="sPhotoName">Belum ada foto</small></div>
+  <small>Dikecilkan otomatis. Dilihat admin dan coach.</small>
   <label for="sRole">Daftar sebagai</label>
   <select id="sRole"><option value="member">Member (pemain)</option><option value="staff">Staff (pengurus)</option></select>
   <div id="sGroupWrap">
@@ -113,7 +120,7 @@
 </section>
 
 <div id="app" hidden>
-  <p>Halo, <b id="who"></b> (<span id="role"></span>) <button id="btnLogout" style="width:auto">Keluar</button></p>
+  <p><img id="myAva" class="ava" alt="" hidden>Halo, <b id="who"></b> (<span id="role"></span>) <button id="btnLogout" style="width:auto">Keluar</button></p>
 
   <section id="scanBox" hidden>
     <h2>Scan QR untuk absen</h2>
@@ -188,6 +195,16 @@
     <button id="btnDelete">Hapus permanen</button>
     <small>Nonaktif: tidak bisa login dan tidak masuk laporan bulanan, riwayatnya tetap tersimpan dan bisa diaktifkan kembali.
     Hapus permanen (hanya member nonaktif) menghapus akun beserta seluruh riwayat absensi dan izin/sakitnya, tidak bisa dibatalkan.</small>
+  </section>
+
+  <section id="photoBox" hidden>
+    <h2>Foto profil anggota</h2>
+    <label for="pUser">Member, staff, atau coach</label>
+    <select id="pUser"></select>
+    <img id="pPrev" class="ava lg" alt="" hidden>
+    <input id="pFile" type="file" accept="image/*" hidden>
+    <div class="pick"><button type="button" id="btnPickP">Pilih foto</button><small id="pFileName">Belum ada foto</small></div>
+    <div class="actions"><button id="btnPhoto" type="button">Simpan foto</button><button id="btnPhotoDel" type="button" class="danger">Hapus foto</button></div>
   </section>
 
   <section id="approvalBox" hidden>

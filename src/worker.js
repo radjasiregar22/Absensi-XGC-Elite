@@ -16,7 +16,7 @@ const nowSec = () => Math.floor(Date.now() / 1000);
 async function currentUser(env, req) {
   const sid = cookieOf(req, 'sid');
   if (!sid) return null;
-  return env.DB.prepare(`SELECT u.id, u.username, u.name, u.role, u.staff, (u.phone IS NOT NULL) AS has_phone FROM login_sessions s
+  return env.DB.prepare(`SELECT u.id, u.username, u.name, u.role, u.staff, (u.phone IS NOT NULL) AS has_phone, ${HAS_AVATAR} AS has_avatar FROM login_sessions s
     JOIN users u ON u.id = s.user_id WHERE s.id=? AND s.expires_at > ? AND u.status='active' AND u.left_at IS NULL`).bind(sid, nowSec()).first();
 }
 function need(user, ...roles) {
@@ -162,6 +162,19 @@ function sniffProof(b) {
   if (at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50)) return 'image/webp';
   return null;
 }
+/** Foto profil: hanya JPEG/PNG/WebP, jenis ditentukan dari byte pertama. Mengembalikan { mime, bytes } atau melempar 400. */
+function parseAvatar(data) {
+  if (typeof data !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(data) || data.length > Math.ceil(config.avatarMaxBytes / 3) * 4)
+    throw new HttpError(400, `Foto tidak valid atau lebih dari ${Math.round(config.avatarMaxBytes / 1000)} KB`);
+  let bytes;
+  try { bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0)); } catch { throw new HttpError(400, 'Foto tidak valid'); }
+  const mime = bytes.length && bytes.length <= config.avatarMaxBytes ? sniffProof(bytes) : null;
+  if (!mime || mime === 'application/pdf') throw new HttpError(400, 'Gunakan foto JPEG, PNG, atau WebP (maks. 150 KB)');
+  return { mime, size: bytes.length };
+}
+const saveAvatar = (db, userId, data, mime, size) => db.prepare(`INSERT INTO avatars (user_id,mime,data,size,updated_at) VALUES (?1,?2,?3,?4,?5)
+  ON CONFLICT(user_id) DO UPDATE SET mime=?2, data=?3, size=?4, updated_at=?5`).bind(userId, mime, data, size, nowSec()).run();
+const HAS_AVATAR = '(EXISTS (SELECT 1 FROM avatars av WHERE av.user_id=u.id))';
 const HAS_PROOF = '(EXISTS (SELECT 1 FROM absence_proofs ap WHERE ap.absence_id=ab.id))';
 
 const HISTORY = `SELECT t.title, t.starts_at, a.checked_at, a.distance_m FROM attendance a
@@ -307,6 +320,7 @@ async function route(req, env, url, user) {
   }
   if (m === 'POST' && p === '/api/signup') {
     const { username, name, role, password, group_id } = body;
+    const avatar = body.avatar ? parseAvatar(body.avatar) : null; // foto opsional; divalidasi sebelum akun dibuat
     const phone = normalizePhone(body.phone);
     const uname = typeof username === 'string' ? username.trim().toLowerCase() : '';
     if (!/^[a-z0-9._-]{3,30}$/.test(uname)) throw new HttpError(400, 'Username 3–30 karakter: huruf kecil, angka, titik, strip, garis bawah');
@@ -329,10 +343,10 @@ async function route(req, env, url, user) {
       if (String(e.message).includes('UNIQUE')) throw new HttpError(409, 'Username sudah dipakai');
       throw e;
     }
-    if (gids.length) {
-      try { await setUserGroups(db, id, gids); }
-      catch (e) { await db.prepare('DELETE FROM users WHERE id=?').bind(id).run(); throw e; }
-    }
+    try {
+      if (gids.length) await setUserGroups(db, id, gids);
+      if (avatar) await saveAvatar(db, id, body.avatar, avatar.mime, avatar.size);
+    } catch (e) { await db.prepare('DELETE FROM users WHERE id=?').bind(id).run(); throw e; }
     return json({ pending: true }, 201);
   }
   if (m === 'GET' && p === '/api/groups') // publik: dipakai form sign up sebelum login
@@ -343,9 +357,9 @@ async function route(req, env, url, user) {
   }
   if (m === 'GET' && p === '/api/users') {
     need(user, 'admin');
-    const rows = (await db.prepare(`SELECT u.id, u.username, u.name, ${ROLE_LABEL} AS role, u.status, (u.phone IS NOT NULL) AS has_phone, u.left_at, ${GROUP_NAMES_OF_USER} AS groups, ${GROUP_IDS_OF_USER} AS gids
+    const rows = (await db.prepare(`SELECT u.id, u.username, u.name, ${ROLE_LABEL} AS role, u.status, (u.phone IS NOT NULL) AS has_phone, ${HAS_AVATAR} AS has_avatar, u.left_at, ${GROUP_NAMES_OF_USER} AS groups, ${GROUP_IDS_OF_USER} AS gids
       FROM users u WHERE u.role IN ('member','coach') ORDER BY u.status DESC, u.name LIMIT 500`).all()).results;
-    return json(rows.map(({ gids, has_phone, ...r }) => ({ ...r, has_phone: !!has_phone, group_ids: idList(gids) })));
+    return json(rows.map(({ gids, has_phone, has_avatar, ...r }) => ({ ...r, has_phone: !!has_phone, has_avatar: !!has_avatar, group_ids: idList(gids) })));
   }
   let a;
   // --- Anggota keluar: nonaktifkan (bisa dibatalkan), atau hapus permanen (hanya member yang sudah nonaktif) ---
@@ -376,6 +390,27 @@ async function route(req, env, url, user) {
       ]);
     }
     return json({ ok: true });
+  }
+  // --- Foto profil: admin mengunggah/menghapus untuk member/coach (termasuk yang masih pending); lihat: diri sendiri, admin, coach ---
+  if (m === 'POST' && (a = p.match(/^\/api\/users\/(\d+)\/(avatar|avatar-remove)$/))) {
+    need(user, 'admin');
+    const id = Number(a[1]);
+    if (!await db.prepare("SELECT 1 FROM users WHERE id=? AND role IN ('member','coach')").bind(id).first()) throw new HttpError(404, 'Member atau coach tidak ditemukan');
+    if (a[2] === 'avatar-remove') { await db.prepare('DELETE FROM avatars WHERE user_id=?').bind(id).run(); return json({ ok: true }); }
+    const { mime, size } = parseAvatar(body.data);
+    await saveAvatar(db, id, body.data, mime, size);
+    return json({ ok: true, size }, 201);
+  }
+  if (m === 'GET' && (a = p.match(/^\/api\/users\/(\d+)\/avatar$/))) {
+    need(user, 'member', 'coach', 'admin');
+    const id = Number(a[1]);
+    if (id !== user.id && user.role === 'member') throw new HttpError(403, 'Tidak diizinkan');
+    const f = await db.prepare('SELECT mime, data FROM avatars WHERE user_id=?').bind(id).first();
+    if (!f) throw new HttpError(404, 'Belum ada foto');
+    return new Response(Uint8Array.from(atob(f.data), (c) => c.charCodeAt(0)), { headers: {
+      'Content-Type': f.mime, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-cache',
+      'Content-Security-Policy': "default-src 'none'; sandbox",
+    } });
   }
   // --- Bantuan admin untuk anggota/coach: password sementara dan nomor WhatsApp ---
   if (m === 'POST' && (a = p.match(/^\/api\/users\/(\d+)\/(reset-password|phone)$/))) {

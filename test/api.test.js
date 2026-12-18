@@ -805,3 +805,43 @@ test('status WhatsApp: hanya admin, tanpa membocorkan token', async () => {
   assert.equal((await call('/api/wa-status', { cookie: m.cookie })).status, 403);
   assert.equal((await call('/api/wa-status')).status, 401);
 });
+
+test('foto profil: sign up opsional, divalidasi, admin ganti/hapus, hak lihat dibatasi', async () => {
+  const b64 = (bytes, n = 200) => Buffer.from([...bytes, ...new Array(n).fill(7)]).toString('base64');
+  const JPG = b64([0xff, 0xd8, 0xff, 0xe0]);
+  // tidak valid: PDF, teks, terlalu besar -> 400 dan akun tidak dibuat
+  const bad = [b64([0x25, 0x50, 0x44, 0x46]), Buffer.from('bukan gambar').toString('base64'), b64([0xff, 0xd8, 0xff], 160_000)];
+  for (const [i, avatar] of bad.entries())
+    assert.equal((await signup({ username: `fotobad${i}`, name: 'X', role: 'member', password: 'rahasia123', group_id: 7, avatar }, `90.0.0.${i}`)).status, 400);
+  assert.equal(await db.prepare("SELECT count(*) c FROM users WHERE username LIKE 'fotobad%'").first('c'), 0);
+  // valid
+  assert.equal((await signup({ username: 'fotook', name: 'Foto OK', role: 'member', password: 'rahasia123', group_id: 7, avatar: JPG }, '90.0.0.9')).status, 201);
+  assert.equal((await signup({ username: 'tanpafoto', name: 'Tanpa', role: 'staff', password: 'rahasia123' }, '90.0.0.10')).status, 201);
+  const a = (await adminLogin('90.0.2.1')).cookie;
+  const users = (await call('/api/users', { cookie: a })).data;
+  const ok = users.find((u) => u.username === 'fotook'), none = users.find((u) => u.username === 'tanpafoto');
+  assert.deepEqual([ok.has_avatar, none.has_avatar], [true, false]);
+  const get = (id, cookie) => worker.fetch(new Request(`https://x.test/api/users/${id}/avatar`, { headers: { Cookie: cookie } }), env);
+  const g = await get(ok.id, a);
+  assert.equal(g.status, 200);
+  assert.equal(g.headers.get('content-type'), 'image/jpeg');
+  assert.equal(g.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal((await get(none.id, a)).status, 404);
+  // admin mengunggah untuk akun tanpa foto (pending juga boleh), format salah ditolak
+  assert.equal((await call(`/api/users/${none.id}/avatar`, { cookie: a, body: { data: bad[0] } })).status, 400);
+  assert.equal((await call(`/api/users/${none.id}/avatar`, { cookie: a, body: { data: JPG } })).status, 201);
+  assert.equal((await get(none.id, a)).status, 200);
+  // coach boleh melihat; member hanya fotonya sendiri; tanpa login ditolak
+  const c = await login('coach', '90.0.1.1');
+  assert.equal((await get(ok.id, c.cookie)).status, 200);
+  const m = await login('budi', '90.0.1.2');
+  assert.equal((await get(ok.id, m.cookie)).status, 403);
+  assert.equal((await call(`/api/users/${none.id}/avatar`, { cookie: m.cookie, body: { data: JPG } })).status, 403);
+  assert.equal((await call(`/api/users/${none.id}/avatar`, { cookie: c.cookie, body: { data: JPG } })).status, 403);
+  assert.equal((await call(`/api/users/${ok.id}/avatar`)).status, 401);
+  // hapus
+  assert.equal((await call(`/api/users/${none.id}/avatar-remove`, { cookie: a, body: {} })).status, 200);
+  assert.equal((await get(none.id, a)).status, 404);
+  // admin bukan target (hanya member/coach)
+  assert.equal((await call('/api/users/1/avatar', { cookie: a, body: { data: JPG } })).status, 404);
+});

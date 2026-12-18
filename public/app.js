@@ -55,6 +55,21 @@ async function prepareProof(file) {
   }
   throw new Error('Foto terlalu besar, coba foto yang lebih kecil');
 }
+/** Foto profil: dipotong persegi dari tengah, 256x256 JPEG, dikecilkan sampai <= 150 KB. */
+async function prepareAvatar(file) {
+  if (!file.type.startsWith('image/')) throw new Error('Gunakan file foto');
+  const bmp = await createImageBitmap(file).catch(() => { throw new Error('Foto tidak bisa dibaca. Coba format JPEG atau PNG.'); });
+  const side = Math.min(bmp.width, bmp.height);
+  for (const [size, q] of [[256, 0.85], [256, 0.7], [192, 0.7], [128, 0.7]]) {
+    const c = document.createElement('canvas'); c.width = c.height = size;
+    const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, size, size);
+    ctx.drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, size, size);
+    const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', q));
+    if (blob && blob.size <= 150_000) return toB64(blob);
+  }
+  throw new Error('Foto terlalu besar');
+}
+const avaUrl = (id) => `/api/users/${id}/avatar?t=${Date.now()}`;
 const uploadProof = async (absenceId, file) => api(`/absences/${absenceId}/proof`, { data: await prepareProof(file) });
 /** Tautan lihat bukti dan tombol unggah/ganti untuk satu pengajuan. */
 function proofControls(absenceId, hasProof, canUpload, reload) {
@@ -118,10 +133,11 @@ async function init() {
   show('forgot', !me && showForgot && !setup); show('app', !!me);
   if (!me) return;
   $('phoneState').textContent = me.has_phone ? 'Nomor sudah tersimpan. Isi di bawah untuk menggantinya.' : 'Belum ada nomor. Tambahkan agar bisa reset password lewat WhatsApp.';
+  $('myAva').hidden = !me.has_avatar; if (me.has_avatar) $('myAva').src = avaUrl(me.id);
   $('who').textContent = me.name; $('role').textContent = me.staff ? 'staff' : me.role;
   const staff = ['admin', 'coach'].includes(me.role);
   show('scanBox', ['member', 'coach'].includes(me.role));
-  show('coachBox', staff); show('adminBox', me.role === 'admin'); show('approvalBox', me.role === 'admin'); show('helpBox', me.role === 'admin'); show('leaveBox', me.role === 'admin');
+  show('coachBox', staff); show('adminBox', me.role === 'admin'); show('approvalBox', me.role === 'admin'); show('helpBox', me.role === 'admin'); show('photoBox', me.role === 'admin'); show('leaveBox', me.role === 'admin');
   if (me.role === 'admin') { loadUsers(); loadWa(); }
   show('histBox', ['member', 'coach'].includes(me.role));
   show('myAbsBox', me.role === 'coach'); show('absBox', true); show('absPendingBox', staff);
@@ -154,6 +170,7 @@ async function loadUsers() {
   const pend = users.filter((u) => u.status === 'pending');
   fill('pending', pend.length ? pend.map((u) => {
     const item = li(`${u.name} (${u.username}, ${u.role}${u.groups ? ', ' + u.groups : ''})`);
+    if (u.has_avatar) item.prepend(Object.assign(document.createElement('img'), { className: 'ava', alt: '', src: avaUrl(u.id) }));
     item.append(act('Setujui', 'approve', u), act('Tolak', 'reject', u)); return item;
   }) : [li('Tidak ada')]);
   const opt = (u) => Object.assign(document.createElement('option'), { value: u.id, textContent: `${u.name} (${u.username})` });
@@ -167,12 +184,21 @@ async function loadUsers() {
   const keep = $('kUser').value;
   $('kUser').replaceChildren(...classUsers.map((u) => Object.assign(opt(u), { textContent: `${u.name} (${u.role}${u.groups ? ', ' + u.groups : ', tanpa kelas'})` })));
   restore('kUser', keep);
+  allUsers = users.filter((u) => !u.left_at);
+  const pKeep = $('pUser').value;
+  $('pUser').replaceChildren(...allUsers.map((u) => Object.assign(opt(u), { textContent: `${u.name} (${u.role}${u.status === 'pending' ? ', menunggu' : ''})${u.has_avatar ? ' · ada foto' : ''}` })));
+  restore('pUser', pKeep); showPhoto();
   const hKeep = $('hUser').value;
   $('hUser').replaceChildren(...classUsers.map((u) => Object.assign(opt(u), { value: u.id, textContent: `${u.name} (${u.username})${u.has_phone ? '' : ' · tanpa WA'}` })));
   restore('hUser', hKeep);
   showUserGroups();
 }
-let classUsers = [];
+let classUsers = [], allUsers = [];
+function showPhoto() {
+  const u = allUsers.find((x) => String(x.id) === $('pUser').value);
+  $('pPrev').hidden = !(u && u.has_avatar);
+  if (u && u.has_avatar) $('pPrev').src = avaUrl(u.id);
+}
 function showUserGroups() {
   const u = classUsers.find((x) => String(x.id) === $('kUser').value);
   setChecked('kGroups', u ? u.group_ids : []);
@@ -397,10 +423,35 @@ $('btnLogin').onclick = async () => {
 $('sRole').onchange = () => show('sGroupWrap', $('sRole').value === 'member');
 $('toSignup').onclick = (e) => { e.preventDefault(); showSignup = true; say(''); init(); };
 $('toLogin').onclick = (e) => { e.preventDefault(); showSignup = false; say(''); init(); };
+const pickName = (inp, nameEl) => () => { $(nameEl).textContent = $(inp).files[0]?.name ?? 'Belum ada foto'; };
+$('btnPickS').onclick = () => $('sPhoto').click();
+$('btnPickP').onclick = () => $('pFile').click();
+$('pFile').addEventListener('change', pickName('pFile', 'pFileName'));
+$('sPhoto').addEventListener('change', pickName('sPhoto', 'sPhotoName'));
+let signupAvatar = null;
+$('sPhoto').onchange = async () => {
+  signupAvatar = null; $('sPhotoPrev').hidden = true;
+  const f = $('sPhoto').files[0]; if (!f) return;
+  try { signupAvatar = await prepareAvatar(f); $('sPhotoPrev').src = 'data:image/jpeg;base64,' + signupAvatar; $('sPhotoPrev').hidden = false; }
+  catch (e) { $('sPhoto').value = ''; say(e.message); }
+};
+$('pUser').onchange = showPhoto;
+$('btnPhoto').onclick = async () => {
+  try {
+    const f = $('pFile').files[0]; if (!f) throw new Error('Pilih foto dulu');
+    if (!$('pUser').value) throw new Error('Pilih pengguna dulu');
+    await api(`/users/${$('pUser').value}/avatar`, { data: await prepareAvatar(f) });
+    $('pFile').value = ''; pickName('pFile', 'pFileName')(); await loadUsers(); say('Foto tersimpan', true);
+  } catch (e) { say(e.message); }
+};
+$('btnPhotoDel').onclick = async () => {
+  try { if (!$('pUser').value) throw new Error('Pilih pengguna dulu'); await api(`/users/${$('pUser').value}/avatar-remove`, {}); await loadUsers(); say('Foto dihapus', true); }
+  catch (e) { say(e.message); }
+};
 $('btnSignup').onclick = async () => {
   try {
-    await api('/signup', { name: $('sName').value, username: $('sUser').value, password: $('sPass').value, role: $('sRole').value, phone: $('sPhone').value, group_id: Number($('sGroup').value) });
-    $('sPass').value = ''; showSignup = false; init();
+    await api('/signup', { avatar: signupAvatar || undefined, name: $('sName').value, username: $('sUser').value, password: $('sPass').value, role: $('sRole').value, phone: $('sPhone').value, group_id: Number($('sGroup').value) });
+    $('sPass').value = ''; $('sPhoto').value = ''; pickName('sPhoto', 'sPhotoName')(); signupAvatar = null; $('sPhotoPrev').hidden = true; showSignup = false; init();
     say('Pendaftaran terkirim. Tunggu persetujuan admin sebelum masuk.', true);
   } catch (e) { say(e.message); }
 };
